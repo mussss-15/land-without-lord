@@ -1042,5 +1042,300 @@ test('Task 4: verify-officers simulation has 0% betrayal without omen and matche
   assert.ok(byName['ไม่เคยสนใจ']['โดนอย่างน้อยครั้ง%'] === 100);
 });
 
+// ==================== Task 5 Tests ====================
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as EngineAPI from '../src/engine/index.js';
+import {
+  loadContentNode,
+  formatEntry,
+  formatLogLine,
+  getSeasonNews,
+  newsQuarter,
+} from '../src/content/loader.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
+
+test('Task 5: 3-beat events, Summer 1351 red-turban -> refugee order, news dedup & 1351 m4 shift', async () => {
+  const bundle = await loadContentNode(REPO_ROOT);
+  const WarEngine = getWarEngine();
+  assert.equal(bundle.events.length, 12);
+  assert.equal(Object.keys(EngineAPI.EVENT_RULES).length, 12);
+
+  const S = EngineAPI.createInitialState(101);
+  EngineAPI.startSeason(S, { eventsData: bundle.events });
+
+  // End of Spring 1351 (t=0): rumor for red-turban AND shifted 1351 m4 news!
+  const end0 = EngineAPI.beginEndSeason(S, { warEngine: WarEngine, eventsData: bundle.events });
+  assert.equal(end0.phase, 'report');
+  assert.equal(end0.report.rumors.length, 1);
+  assert.equal(end0.report.rumors[0].id, 'red-turban');
+  assert.ok(end0.report.rumors[0].text.includes('หินตาเดียว'));
+
+  const spring1351News = getSeasonNews(bundle, S, 1351, 0);
+  assert.equal(newsQuarter({ y: 1351, m: 4 }), 0);
+  assert.ok(spring1351News.some(n => n.y === 1351 && n.m === 4), '1351 m4 must appear at end of Spring 1351');
+
+  // Start of Summer 1351 (t=1): red-turban fires FIRST (modal with picture_first stoneman -> uprising) AND sets refugee crisis
+  const adv1 = EngineAPI.advanceToNextSeason(S, { eventsData: bundle.events });
+  assert.equal(adv1.finished, false);
+  assert.equal(S.year, 1351);
+  assert.equal(S.q, 1);
+  assert.ok(S.events.activeModal, 'red-turban modal must be active');
+  assert.equal(S.events.activeModal.id, 'red-turban');
+  assert.equal(S.events.activeModal.picture_first, 'story:stoneman');
+  assert.equal(S.events.activeModal.picture, 'story:uprising');
+  assert.equal(S.world.cities.yingzhou.own, 'rebel');
+  assert.equal(S.world.modifiers.ricePriceMult, 1.3);
+  assert.equal(S.world.modifiers.ricePriceUntil, 2);
+  assert.equal(S.crisis?.on, 'refugee');
+
+  // Duplicate news (1351 m5) must be filtered out because red-turban fired!
+  const summer1351News = getSeasonNews(bundle, S, 1351, 1);
+  assert.equal(summer1351News.some(n => n.y === 1351 && n.m === 5), false, '1351 m5 duplicate news must be filtered out');
+
+  // Acknowledge modal
+  EngineAPI.acknowledgeEventModal(S);
+  assert.equal(S.events.activeModal, null);
+});
+
+test('Task 5: Year 1 strictly skips Step 13 (no mood recovery, no heart<12 flee, no fort check)', () => {
+  const WarEngine = getWarEngine();
+  const S = EngineAPI.createInitialState(7);
+  // Force low heart (< 12) and huge resources meeting fort criteria in Year 1
+  S.year = 1351;
+  S.q = 0;
+  S.home.civ = 2500;
+  S.home.men = 200;
+  S.home.house = 5000;
+  S.home.store = 2000;
+  S.home.built.earthwall = 1;
+  S.home.built.barracks = 1;
+  S.home.heart = 8; // < 12!
+  S.local.draft = 0; // no draft heart penalty
+
+  const civBefore = S.home.civ;
+  const end = EngineAPI.beginEndSeason(S, { warEngine: WarEngine });
+  assert.equal(end.phase, 'report');
+  assert.equal(S.home.heart, 8, 'Year 1 must NOT apply +5/+2 mood recovery');
+  assert.equal(S.stats.fled, 0, 'Year 1 must NOT apply heart < 12 fleeing');
+  assert.equal(S.home.civ, civBefore);
+  assert.equal(S.tier, 1, 'Year 1 must NOT promote to fort tier 2');
+});
+
+test('Task 5: Year 2-3 endSeason order, mid-battle save/reload, and t=11 fort vs non-fort', async () => {
+  const bundle = await loadContentNode(REPO_ROOT);
+  const WarEngine = getWarEngine();
+
+  // Case A: Mid-battle save/reload in Year 2 autumn raid + guard against double economy calc
+  const S = EngineAPI.createInitialState(25);
+  S.year = 1352;
+  S.q = 2;
+  S.done = 6;
+  S.home.orders = 4;
+  S.home.ordersMax = 4;
+  S.home.civ = 1200;
+  S.home.men = 100;
+  S.home.house = 2000;
+  S.home.store = 800;
+  S.local.rebelUnlocked = true;
+  S.local.quotaDue = 200;
+  S.local.send = 200;
+  S.local.rebelDue = 200;
+  S.local.sendR = 0;
+
+  const paused = EngineAPI.beginEndSeason(S, { warEngine: WarEngine, eventsData: bundle.events });
+  assert.equal(paused.phase, 'end-battles');
+  assert.ok(S.activeBattle && S.activeBattle.engine);
+
+  // Play 1 round, serialize save, reload, verify exact round preserved and beginEndSeason is idempotent
+  S.activeBattle.engine = WarEngine.round(S.activeBattle.engine, ['hold', 'hold', 'hold'], null);
+  const savedJson = serializeSave(S);
+  const reloaded = parseSave(savedJson);
+  assert.equal(reloaded.ok, true);
+  const RState = reloaded.state;
+  assert.equal(RState.turnPhase, 'end-battles');
+  assert.equal(RState.activeBattle.engine.round, 1);
+
+  const storeSnap = RState.home.store;
+  EngineAPI.beginEndSeason(RState, { warEngine: WarEngine }); // must NOT re-run economy!
+  assert.equal(RState.home.store, storeSnap);
+
+  // Finish remaining rounds and settle battle -> automatically enters report phase
+  while (!RState.activeBattle.engine.over) {
+    RState.activeBattle.engine = WarEngine.round(RState.activeBattle.engine, ['hold', 'hold', 'hold'], null);
+  }
+  const doneBattle = EngineAPI.finishActiveBattle(RState, WarEngine.result(RState.activeBattle.engine), {
+    warEngine: WarEngine,
+    eventsData: bundle.events,
+  });
+  assert.equal(doneBattle.phase, 'report');
+
+  // Case B: End of t=11 (Winter 1353) WITH fort reached -> opens two-envoys -> close-battle -> report -> Act 1 finish
+  const SFort = EngineAPI.createInitialState(30);
+  SFort.year = 1353;
+  SFort.q = 3;
+  SFort.done = 11;
+  SFort.tier = 1; // Not yet fort at start of t=11, qualifies during Step 13!
+  SFort.home.civ = 2300;
+  SFort.home.men = 200;
+  SFort.home.arms = 200;
+  SFort.home.house = 4000;
+  SFort.home.store = 1200;
+  SFort.home.wood = 8000;
+  SFort.home.silver = 500;
+  SFort.home.heart = 60;
+  SFort.home.built.earthwall = 1;
+  SFort.home.built.barracks = 1;
+  SFort.factions.yuan.affinity = 70;
+  SFort.local.rebelAffinity = 40;
+
+  const atEnvoys = EngineAPI.beginEndSeason(SFort, { warEngine: WarEngine, eventsData: bundle.events });
+  assert.equal(SFort.tier, 2, 'must reach fort in Step 13 BEFORE two-envoys check');
+  assert.equal(atEnvoys.phase, 'two-envoys');
+  assert.equal(SFort.crisis?.on, 'two-envoys');
+  assert.equal(SFort.crisis.rice, Math.round(SFort.home.store * 0.3));
+  assert.equal(SFort.crisis.men, Math.round(SFort.home.men * 0.35));
+
+  const sub = EngineAPI.submitTwoEnvoys(
+    SFort,
+    { yuanRice: SFort.crisis.rice, yuanMen: SFort.crisis.men, rebelRice: 0, rebelMen: 0 },
+    { warEngine: WarEngine },
+  );
+  assert.equal(sub.phase, 'close-battle');
+  assert.equal(SFort.activeBattle.field, 'rampart');
+  while (!SFort.activeBattle.engine.over) {
+    SFort.activeBattle.engine = WarEngine.round(SFort.activeBattle.engine, ['hold', 'hold', 'hold'], null);
+  }
+  const afterClose = EngineAPI.finishActiveBattle(SFort, WarEngine.result(SFort.activeBattle.engine), {
+    warEngine: WarEngine,
+    eventsData: bundle.events,
+  });
+  assert.equal(afterClose.phase, 'report');
+  const fin = EngineAPI.advanceToNextSeason(SFort, { eventsData: bundle.events });
+  assert.equal(fin.finished, true);
+  assert.equal(SFort.done, 12);
+  assert.ok(fin.titles.length >= 1);
+
+  // Case C: End of t=11 WITHOUT fort -> skips two-envoys and close-battle directly to report!
+  const SNoFort = EngineAPI.createInitialState(30);
+  SNoFort.year = 1353;
+  SNoFort.q = 3;
+  SNoFort.done = 11;
+  SNoFort.tier = 1;
+  SNoFort.home.civ = 900;
+  SNoFort.home.men = 60;
+  SNoFort.home.house = 2000;
+  SNoFort.home.store = 500;
+  SNoFort.home.wood = 4000;
+  const endNoFort = EngineAPI.beginEndSeason(SNoFort, { warEngine: WarEngine, eventsData: bundle.events });
+  assert.equal(endNoFort.phase, 'report', 'non-fort at t=11 must skip two-envoys');
+  assert.equal(SNoFort.crisis, null);
+  assert.equal(SNoFort.stats.closeWin, null);
+});
+
+test('Task 5: all 12 events needs/apply/fallback + matters + all content keys format with zero leftover {var} or undefined', async () => {
+  const bundle = await loadContentNode(REPO_ROOT);
+
+  // Test Act 2-4 event rules (toqto, song, nanjing, zhang-submit, chen, chaghan, poyang, zhang-fall, dadu)
+  const W = EngineAPI.createInitialState(1);
+  // haozhou -> zhang-rise -> toqto -> song -> nanjing -> zhang-submit -> chen -> chaghan -> poyang -> zhang-fall -> dadu
+  W.year = 1352; W.q = 0; EngineAPI.triggerSeasonEvent(W, bundle.events);
+  assert.equal(W.local.rebelUnlocked, true);
+  assert.equal(W.factions.tianwan.alive, true);
+
+  W.year = 1353; W.q = 1; EngineAPI.triggerSeasonEvent(W, bundle.events);
+  assert.equal(W.factions.zhou.alive, true);
+  assert.equal(W.world.modifiers.saltShortage, true);
+
+  W.year = 1354; W.q = 3; EngineAPI.triggerSeasonEvent(W, bundle.events);
+  assert.equal(W.factions.yuan.centralArmy, false);
+  assert.equal(W.diplomacy.independenceUnlocked, true);
+
+  W.year = 1355; W.q = 0; EngineAPI.triggerSeasonEvent(W, bundle.events);
+  assert.equal(W.factions.song.alive, true);
+
+  W.factions.zhu.born = W.factions.zhu.alive = true;
+  W.year = 1356; W.q = 0; EngineAPI.triggerSeasonEvent(W, bundle.events);
+  assert.equal(W.world.cities.jiqing.name, 'อิ้งเทียน');
+  assert.equal(W.world.cities.jiqing.own, 'zhu');
+
+  W.year = 1357; W.q = 2; EngineAPI.triggerSeasonEvent(W, bundle.events);
+  assert.equal(W.factions.zhou.submittedYuan, true);
+  assert.ok(W.diplomacy.pacts.includes('zhou|yuan'));
+
+  W.world.cities.testTianwan = { own: 'tianwan', age: 2 };
+  W.year = 1360; W.q = 1; EngineAPI.triggerSeasonEvent(W, bundle.events);
+  assert.equal(W.factions.han.alive, true);
+  assert.equal(W.factions.tianwan.alive, false);
+  assert.equal(W.world.cities.testTianwan.own, 'han');
+  assert.equal(W.factions.xia.alive, true);
+
+  W.year = 1362; W.q = 1; EngineAPI.triggerSeasonEvent(W, bundle.events);
+  assert.equal(W.world.modifiers.northOpen, true);
+  assert.equal(W.factions.yuan.chaghanAlive, false);
+
+  // Verify every single matter generated in Year 1 and Year 2 formats cleanly without {var} or undefined
+  const M1 = EngineAPI.createInitialState(5);
+  M1.q = 2;
+  M1.home.tents = 50;
+  M1.home.wood = 100;
+  M1.home.queue.push({ k: 'fence', need: 25, did: 0, wood: 1200, iron: 0, at: 2 });
+  for (const m of EngineAPI.matters(M1)) {
+    const entry = formatEntry(bundle, m.isCrisis ? 'crisis' : 'matter', m.on, m.v, { year: M1.year });
+    assert.ok(entry, `Missing Year 1 text entry for ${m.on}`);
+    for (const f of ['title', 'text', 'left', 'pin']) {
+      if (entry[f]) {
+        assert.equal(/\{\w+\}|undefined/.test(entry[f]), false, `Unreplaced placeholder in Y1 ${m.on}.${f}: ${entry[f]}`);
+      }
+    }
+  }
+
+  const M2 = EngineAPI.createInitialState(5);
+  M2.year = 1352;
+  M2.q = 2;
+  M2.home.men = 140;
+  M2.home.silver = 1;
+  M2.home.store = 200;
+  M2.home.tax = 4;
+  M2.local.rebelUnlocked = true;
+  M2.local.rebelDue = 250;
+  M2.local.send = 200;
+  M2.local.sendR = 200;
+  M2.local.quotaDue = 250;
+  M2.local.foes = 30;
+  M2.local.rebelAffinity = 20;
+  M2.factions.yuan.affinity = 20;
+  M2.local.villages[0].in = true; M2.local.villages[0].bySword = 2; M2.local.villages[0].guard = 5;
+  M2.local.villages[1].in = true; M2.local.villages[1].guard = 0;
+  EngineAPI.checkFirstOfficer(M2);
+  for (const m of EngineAPI.matters(M2)) {
+    const entry = formatEntry(bundle, m.isCrisis ? 'crisis' : 'matter', m.on, m.v, { year: M2.year });
+    assert.ok(entry, `Missing Year 2 text entry for ${m.on}`);
+    for (const f of ['title', 'text', 'left', 'pin']) {
+      if (entry[f]) {
+        assert.equal(/\{\w+\}|undefined/.test(entry[f]), false, `Unreplaced placeholder in Y2 ${m.on}.${f}: ${entry[f]}`);
+      }
+    }
+  }
+
+  // Verify all 6 keys in act1-extra.json format cleanly
+  const extraSamples = [
+    ['close-won-both', { dead: 12 }],
+    ['close-lost-both', {}],
+    ['close-won-none', { dead: 30 }],
+    ['close-lost-none', {}],
+    ['close-lost-bare', { faction: 'หยวน' }],
+    ['lost-village', { village: 'ตลาดสี่แยก' }],
+  ];
+  for (const [k, v] of extraSamples) {
+    const line = formatLogLine(bundle, { y: 1353, q: 3, k, v });
+    assert.ok(line.length > 0, `Missing act1-extra key ${k}`);
+    assert.equal(/\{\w+\}|undefined/.test(line), false, `Bad placeholder in ${k}: ${line}`);
+  }
+});
+
+
 
 

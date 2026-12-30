@@ -1,0 +1,347 @@
+// วงรอบ 12 ฤดูแบบพักต่อได้ (startSeason -> beginEndSeason -> ศึก -> resumeEndSeason -> two-envoys -> report)
+// ตรงตามลำดับในส่วนที่ 3 ของ PLAN.md และ season() ของ game-kit/design/fort-sim.js
+
+import { C, FORT } from './config.js';
+import {
+  need,
+  people,
+  R,
+  resolvePostBattleMoodAndFort,
+  resolvePostFoodEconomy,
+  resolveSeasonEconomy,
+  trimJobs,
+} from './economy.js';
+import {
+  buildSeasonalBattles,
+  createTwoEnvoysCrisis,
+  resolveTwoEnvoys,
+  settleBattle,
+  startBattleEngine,
+} from './battle.js';
+import { getDueRumors, triggerSeasonEvent } from './events.js';
+import {
+  checkFirstOfficer,
+  recordArmyHungry,
+  recordBattleWinForOfficers,
+  stepOfficersSeason,
+} from './officers.js';
+import { mulberry32, r01 } from './rng.js';
+import { seasonIndex } from './state.js';
+import { clampVillageGuards, stepVillageRevolts, stepVillageTrustAndJoin } from './villages.js';
+
+// ---------- ช่วงต้นฤดู: startSeason(S) ----------
+export function startSeason(S, opts = {}) {
+  S.turnPhase = 'play';
+  S.lastReport = null;
+  S.pendingBattles = [];
+  S.activeBattle = null;
+
+  const t = seasonIndex(S);
+
+  // 1. ตั้งค่ารายปี (เฉพาะใบไม้ผลิ q === 0)
+  if (S.q === 0) {
+    if (S.year >= 1352) {
+      const y = Math.min(FORT.dry.length - 1, S.year - 1351);
+      S.home.dry = r01(S.seed, S.done, 9) < FORT.dry[y];
+      S.home.ordersMax = FORT.orders;
+      S.local.quotaDue = R(people(S) * FORT.quota);
+      S.local.draftDue = R(people(S) * FORT.draft);
+      S.local.send = S.local.quotaDue;
+      S.local.draft = S.local.draftDue;
+      S.local.sentQuota = 0;
+      S.local.sentDraft = 0;
+      S.local.sentR = 0;
+      S.local.asked = false;
+      S.local.raided = false;
+      S.local.foes = 0;
+      S.local.camp = 0;
+      S.local.campGone = true;
+      S.local.crowd = 0;
+      S.local.refused = 0;
+    } else {
+      S.home.ordersMax = C.orders;
+    }
+  }
+
+  // 2. รีเซ็ตสถานะต้นฤดู
+  S.home.orders = S.home.ordersMax;
+  S.home.hauled = 0;
+  trimJobs(S);
+  S.home.jobs.farm = Math.min(need(S), S.home.hands);
+  for (const k of ['craft', 'forest', 'build', 'haul']) {
+    S.home.jobs[k] = 0;
+  }
+
+  // ล้างตัวคูณชั่วคราวที่หมดอายุ
+  if (S.world.modifiers.ricePriceUntil >= 0 && t > S.world.modifiers.ricePriceUntil) {
+    S.world.modifiers.ricePriceMult = 1;
+  }
+
+  // 3. อีเวนท์ใหญ่ จังหวะที่ 2 (เกิดจริง) — เกิดก่อนวิกฤตเสมอ
+  const eventResult = triggerSeasonEvent(S, opts.eventsData || null);
+
+  // 4. วิกฤตและเรื่องประจำฤดู (ห้ามสร้าง two-envoys ตรงนี้ ตามข้อตกลงที่ 7 ข้อ ก)
+  if (S.q === 1) {
+    if (S.year === 1351) {
+      if (!S.local.crowd) {
+        S.local.crowd = C.refugeeYear1Base + R(mulberry32(S.seed * 17 + 3)() * C.refugeeYear1Span);
+      }
+    } else {
+      const y = Math.min(FORT.wave.length - 1, S.year - 1351);
+      S.local.crowd = R(
+        FORT.wave[y] * (1 - FORT.waveSpread + r01(S.seed, S.done, 3) * (FORT.waveSpread * 2)),
+      );
+    }
+    S.crisis = { on: 'refugee', n: S.local.crowd };
+  }
+
+  if (S.q === 2 && S.year >= 1352) {
+    S.local.rebelDue = R(people(S) * FORT.rebelAsk);
+    S.local.sendR = 0;
+  }
+
+  // 5. ตรวจนายทัพคนแรก (ปี 2+ และทหาร >= 100)
+  const newOfficer = checkFirstOfficer(S);
+
+  return {
+    phase: S.turnPhase,
+    eventModal: S.events.activeModal,
+    eventResult,
+    crisis: S.crisis,
+    newOfficer,
+  };
+}
+
+// ---------- ช่วงปิดฤดู ขั้นต้น (ข้อ 7-12 ใน PLAN.md) ----------
+export function beginEndSeason(S, opts = {}) {
+  // กันคำนวณซ้ำหากรีเฟรชกลางขั้นตอนปิดฤดู
+  if (S.turnPhase !== 'play') {
+    return {
+      phase: S.turnPhase,
+      report: S.lastReport,
+      activeBattle: S.activeBattle,
+      crisis: S.crisis,
+    };
+  }
+
+  // ข้อ 7-10: ก่อสร้าง นา/แล้ง ข้าว 3 เดือน ภาษี ส่วยหยวน เกณฑ์ ฟืน ฎีกา
+  const rep = resolveSeasonEconomy(S);
+  if (rep.armyHungry) {
+    recordArmyHungry(S);
+  }
+
+  // ข้อ 11 (เฉพาะปี 2 ขึ้นไป): รายได้หมู่บ้าน ค่าจ้างทหารหลังกินข้าว ส่วยผ้าแดง หนีภาษี bothCap และหมู่บ้านเข้าร่วม
+  if (S.year >= 1352) {
+    resolvePostFoodEconomy(S, rep);
+    clampVillageGuards(S);
+    stepVillageTrustAndJoin(S, rep);
+  }
+
+  S.lastReport = rep;
+
+  // ข้อ 12: คิวศึกเชิงรับประจำฤดู
+  const battles = buildSeasonalBattles(S, opts.warEngine);
+  if (battles.length > 0) {
+    S.pendingBattles = battles;
+    S.turnPhase = 'end-battles';
+    if (opts.autoStartBattle !== false) {
+      startNextPendingBattle(S, opts);
+    }
+    return {
+      phase: S.turnPhase,
+      report: S.lastReport,
+      pendingBattles: S.pendingBattles,
+      activeBattle: S.activeBattle,
+    };
+  }
+
+  return resumeEndSeason(S, opts);
+}
+
+export function startNextPendingBattle(S, opts = {}) {
+  if (S.activeBattle) return S.activeBattle;
+  if (S.pendingBattles.length === 0) return null;
+  const nextSpec = S.pendingBattles.shift();
+  S.activeBattle = startBattleEngine(S, nextSpec, opts.warEngine, {
+    disableGen: opts.disableGen,
+  });
+  return S.activeBattle;
+}
+
+// เริ่มศึกเชิงรุกระหว่างฤดู (camp / village / arrest) โดยไม่ข้ามฤดู
+export function startInteractiveBattle(S, spec, opts = {}) {
+  S.activeBattle = startBattleEngine(S, spec, opts.warEngine, {
+    disableGen: opts.disableGen,
+  });
+  return S.activeBattle;
+}
+
+// จบศึกปัจจุบัน (ได้ผลจาก War.Engine.result) แล้วเดินขั้นต่อไปตาม turnPhase
+export function finishActiveBattle(S, res, opts = {}) {
+  if (!S.activeBattle) {
+    return { outcome: null, phase: S.turnPhase };
+  }
+  const spec = S.activeBattle;
+  const outcome = settleBattle(S, spec, res);
+  if (res.win && spec.where !== 'arrest') {
+    recordBattleWinForOfficers(S);
+  }
+  if (S.lastReport) {
+    S.lastReport.battles.push(outcome);
+  }
+  S.activeBattle = null;
+
+  if (S.turnPhase === 'end-battles') {
+    if (S.pendingBattles.length > 0) {
+      if (opts.autoStartBattle !== false) {
+        startNextPendingBattle(S, opts);
+      }
+      return { outcome, phase: S.turnPhase, activeBattle: S.activeBattle };
+    }
+    const next = resumeEndSeason(S, opts);
+    return { outcome, ...next };
+  }
+
+  if (S.turnPhase === 'close-battle') {
+    const next = finishSeasonReport(S, opts);
+    return { outcome, ...next };
+  }
+
+  // ศึกเชิงรุกกลางฤดู (play) -> กลับหน้าเมืองเดิม
+  checkFirstOfficer(S);
+  return { outcome, phase: S.turnPhase };
+}
+
+// ---------- หลังศึก: ขั้นที่ 13 (ปี 2+ เท่านั้น) และขั้นที่ 14 (two-envoys ท้าย t=11) ----------
+export function resumeEndSeason(S, opts = {}) {
+  const rep = S.lastReport || {
+    y: S.year,
+    q: S.q,
+    short: 0,
+    built: [],
+    battles: [],
+    events: [],
+    joinedVillages: [],
+    revolts: [],
+  };
+  S.lastReport = rep;
+
+  // ขั้นที่ 13: เฉพาะปี 2 ขึ้นไป (ปี 1 ข้ามขั้นนี้ทั้งหมดตาม PLAN.md)
+  if (S.year >= 1352) {
+    stepVillageRevolts(S, rep);
+    resolvePostBattleMoodAndFort(S, rep);
+  }
+
+  // ตรวจล่มก่อนเปิดใบสั่งทูต
+  if (people(S) < FORT.collapsePeople) {
+    S.stats.over = 'collapsed';
+  }
+
+  // ขั้นที่ 14: เฉพาะท้ายฤดูหนาว 1353 (t === 11) เมื่อเป็นป้อมแล้วและยังไม่ล่ม (ข้อ ก)
+  if (seasonIndex(S) === FORT.act1Seasons - 1 && S.tier >= 2 && !S.stats.over) {
+    S.crisis = createTwoEnvoysCrisis(S);
+    S.turnPhase = 'two-envoys';
+    return {
+      phase: S.turnPhase,
+      crisis: S.crisis,
+      report: S.lastReport,
+    };
+  }
+
+  return finishSeasonReport(S, opts);
+}
+
+// ลงตราใบสั่งทูตสองฝ่าย -> เรียกทหารเฝ้าหมู่บ้านกลับ -> เปิดศึกปิดองก์ 1 ที่ rampart
+export function submitTwoEnvoys(S, offers = {}, opts = {}) {
+  if (S.turnPhase !== 'two-envoys' || S.crisis?.on !== 'two-envoys') {
+    throw new Error('Not currently in two-envoys phase');
+  }
+  const { evaluation, spec } = resolveTwoEnvoys(S, offers, opts.warEngine);
+  S.turnPhase = 'close-battle';
+  S.activeBattle = startBattleEngine(S, spec, opts.warEngine, {
+    disableGen: opts.disableGen,
+  });
+  return {
+    phase: S.turnPhase,
+    evaluation,
+    activeBattle: S.activeBattle,
+  };
+}
+
+// ---------- ขั้นที่ 15: อัปเดตนายทัพ ตรวจล่ม และเตรียมม้วนสรุปสิ้นฤดู ----------
+export function finishSeasonReport(S, opts = {}) {
+  const rep = S.lastReport || { y: S.year, q: S.q, built: [], battles: [], events: [] };
+  S.lastReport = rep;
+
+  // อัปเดตบัญชีใจนายทัพ (จางแต้ม, รางวัลค้าง, ลาออกในองก์ 1 / ลาง-หักหลังในองก์ 2+)
+  const officerEvents = stepOfficersSeason(S, { act: S.act });
+  rep.officerEvents = officerEvents;
+
+  // ตรวจล่ม (< 250 คน)
+  if (people(S) < FORT.collapsePeople && !S.stats.over) {
+    S.stats.over = 'collapsed';
+  }
+
+  // ข่าวลืออีเวนท์ใหญ่ จังหวะที่ 1 (เกิดท้ายฤดู t = eventT - rumor.before)
+  const rumors = getDueRumors(S, opts.eventsData || null, seasonIndex(S));
+  rep.rumors = rumors;
+  rep.after = { store: R(S.home.store), house: R(S.home.house), civ: people(S) };
+
+  S.turnPhase = 'report';
+  return {
+    phase: S.turnPhase,
+    report: rep,
+    over: S.stats.over,
+  };
+}
+
+// กด "ขึ้นฤดูถัดไป" จากหน้าม้วนสรุป
+export function advanceToNextSeason(S, opts = {}) {
+  S.done++;
+  if (S.stats.over || S.done >= FORT.act1Seasons) {
+    S.turnPhase = 'report';
+    return {
+      finished: true,
+      over: S.stats.over,
+      tier: S.tier,
+      lord: S.diplomacy.lord,
+      titles: titles(S),
+    };
+  }
+
+  S.q = (S.q + 1) % 4;
+  if (S.q === 0) S.year++;
+  const started = startSeason(S, opts);
+  return {
+    finished: false,
+    ...started,
+  };
+}
+
+// ฉายาจากสิ่งที่ทำจริงตลอดรอบ (รองรับทั้งฉายาหมู่บ้านและฉายาป้อม)
+export function titles(S) {
+  const t = [];
+
+  if (S.done <= 4) {
+    if (S.stats.given >= 250) t.push('granary-opener');
+    if (S.stats.highTaxUsed || S.home.tax >= 3) t.push('bloodsucker');
+    if (S.local.campGone) t.push('bandit-hunter');
+    if (S.local.crowd > 0 && S.local.refused > S.local.crowd * 0.85) t.push('shut-gate');
+    if (S.local.crowd - S.local.refused > 250) t.push('open-gate');
+    if (S.local.sentQuota >= S.local.quotaDue && S.local.sentDraft >= S.local.draftDue) t.push('loyal-post');
+    if (!S.local.sentQuota && !S.local.sentDraft) t.push('quiet-rebel');
+    return t.length ? t : ['nobody'];
+  }
+
+  // ฉายารอบ 12 ฤดู (ขั้นป้อม)
+  if (S.stats.joinedPeaceful >= 3 && S.stats.tookByForce === 0) t.push('shield');
+  if (S.stats.tookByForce >= 2) t.push('taker');
+  if (S.stats.usedTwoBooks) t.push('two-books');
+  if (S.tier >= 2 && S.stats.closeSide === 'yuan' && S.factions.yuan.affinity >= 60) t.push('loyal-fort');
+  if (S.tier >= 2 && S.stats.closeSide === 'rebel' && S.local.rebelAffinity >= 60) t.push('red-fort');
+  if (S.stats.unpaid > 0) t.push('empty-barracks');
+  if (S.stats.given >= 250) t.push('granary-opener');
+  if (S.stats.highTaxUsed) t.push('bloodsucker');
+  if (S.local.campGone && S.stats.wonN > 0 && t.length === 0) t.push('bandit-hunter');
+  return t.length ? t : ['survivor'];
+}
