@@ -201,7 +201,7 @@ export const FORT = deepFreeze({
   wave: [0, 520, 640],
   waveSpread: 0.15,
   waveFoe: 0.18,
-  raid: [0, 115, 265],
+  raid: [0, 65, 205], // ปรับจาก [0, 115, 265] ตามมติผู้ใช้ เพื่อชดเชย refusedFoes ปี 2-3 ที่ fort-sim.js L53 ไม่เคยนับ
   raidRich: 0.018,
   forage: 0.55,
   forageRebelBelow: 30,

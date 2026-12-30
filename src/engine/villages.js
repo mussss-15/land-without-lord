@@ -104,15 +104,15 @@ export function canForceVillage(S, id) {
   return S.home.orders < 1 ? 'คำสั่งหมด' : '';
 }
 
-export function absorbVillage(S, v, byForce = false) {
+export function absorbVillage(S, v, byForce = false, effectiveQ = S.q) {
   v.in = true;
   v.bySword = byForce ? 1 : 0;
   S.home.civ += v.pop;
   S.home.hands += R(v.pop * 0.45);
   S.home.land += v.land;
-  const riceScale = S.q === 0 ? 0.55 : S.q === 1 ? 0.3 : 1;
+  const riceScale = effectiveQ === 0 ? 0.55 : effectiveQ === 1 ? 0.3 : 1;
   S.home.house += R(v.rice * riceScale * (byForce ? 0.6 : 1));
-  if (S.q === 1 || S.q === 2) {
+  if (effectiveQ === 1 || effectiveQ === 2) {
     S.home.sown += R(v.land * 0.92);
   }
   S.home.heart = cut(
@@ -130,9 +130,11 @@ export function absorbVillage(S, v, byForce = false) {
 }
 
 // ขั้นที่ 11: ความไว้ใจและหมู่บ้านเข้าร่วม (เฉพาะปี 2 ขึ้นไป)
+// เข้าร่วมตอนสิ้นฤดู q (เข้าสู่ฤดูถัดไป nextQ = (q + 1) % 4) ตรงกับจังหวะ absorb ใน fort-sim.js L59
 export function stepVillageTrustAndJoin(S, rep = null) {
   if (S.year < 1352) return [];
   const joined = [];
+  const nextQ = (S.q + 1) % 4;
   for (const v of S.local.villages) {
     if (v.in) continue;
     if (v.guard > 0) {
@@ -142,7 +144,7 @@ export function stepVillageTrustAndJoin(S, rep = null) {
       v.trust += 0.34;
     }
     if (v.trust >= FORT.join) {
-      absorbVillage(S, v, false);
+      absorbVillage(S, v, false, nextQ);
       joined.push(v.id);
     }
   }
