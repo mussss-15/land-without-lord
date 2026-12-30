@@ -868,4 +868,179 @@ test('Task 3: general bonus (gen) is disabled at tier 1 and enabled at tier >= 2
   assert.equal(abDisabled.engine.gen[0], null);
 });
 
+// ==================== Task 4 Tests ====================
+import {
+  checkFirstOfficer,
+  createOfficer,
+  loyaltySum,
+  addLedgerEntry,
+  fadeLedger,
+  rewardCost,
+  rewardOfficer,
+  investigateOfficer,
+  moveOfficer,
+  stripOfficer,
+  arrestOfficer,
+  recordFriendDead,
+  recordBattleWinForOfficers,
+  recordArmyHungry,
+  recentLedgerSentences,
+  stepOfficersSeason,
+} from '../src/engine/officers.js';
+import { runOfficerVerification } from '../src/sim/verify-officers.js';
+
+test('Task 4: first officer spawns only at year >= 1352 and men >= 100, and save stays SVG-free', () => {
+  const S = createInitialState(42);
+  S.year = 1351;
+  S.home.men = 120;
+  assert.equal(checkFirstOfficer(S), null, 'must not spawn in 1351');
+
+  S.year = 1352;
+  S.home.men = 99;
+  assert.equal(checkFirstOfficer(S), null, 'must not spawn with < 100 men');
+
+  S.home.men = 100;
+  const first = checkFirstOfficer(S);
+  assert.ok(first);
+  assert.equal(first.role, 'vanguard');
+  assert.equal(first.wantKnown, false);
+  assert.equal(first.location, 'home');
+  assert.equal(first.status, 'active');
+  assert.equal(checkFirstOfficer(S), null, 'must not spawn duplicate first officer');
+
+  const check = validateSave(S);
+  assert.equal(check.ok, true, `officer save invalid: ${check.issues.join(', ')}`);
+});
+
+test('Task 4: ledger cap +-8, 8-season fade toward 0, friendDead = -3, reward scaling & envy', () => {
+  const S = createInitialState(99);
+  S.year = 1352;
+  S.home.orders = 10;
+  S.home.silver = 1000;
+  const a = createOfficer(S, { want: 'เงิน', rank: 1, men: 60 });
+  const b = createOfficer(S, { want: 'ยศ', rank: 1, men: 40 });
+
+  // Reward cost scales 40 * 2^(rank - 1)
+  assert.equal(rewardCost(a, 'เงิน'), 40);
+  a.rank = 2;
+  assert.equal(rewardCost(a, 'เงิน'), 80);
+  a.rank = 3;
+  assert.equal(rewardCost(a, 'เงิน'), 160);
+  a.rank = 1;
+
+  // Matching want gives +2 and deducts 40 silver
+  assert.equal(rewardOfficer(S, a.id, 'เงิน', { rng: () => 0.99 }), '');
+  assert.equal(S.home.silver, 960);
+  assert.equal(loyaltySum(a), 2);
+
+  // Non-matching want gives +0.5; envy triggers when rng < 0.3
+  assert.equal(rewardOfficer(S, a.id, 'เกียรติ', { rng: () => 0.1 }), '');
+  assert.equal(loyaltySum(a), 2.5);
+  assert.equal(loyaltySum(b), -1, 'other officer should get envy -1');
+
+  // friendDead MUST be -3 (Rule #9)
+  recordFriendDead(S, a.id, { chance: 1 });
+  assert.equal(loyaltySum(b), -4, 'b had -1 + friendDead(-3) = -4');
+  assert.equal(b.ledger[b.ledger.length - 1].pts, -3);
+
+  // Cap at +-8
+  for (let i = 0; i < 6; i++) addLedgerEntry(S, b, 'hungry', -1);
+  assert.equal(loyaltySum(b), -8);
+
+  // Fade after 8 seasons moves each entry 1 point toward 0 (including +0.5 -> 0)
+  const c = createOfficer(S, { want: 'เกียรติ' });
+  addLedgerEntry(S, c, 'got', 2);
+  addLedgerEntry(S, c, 'other', 0.5);
+  addLedgerEntry(S, c, 'friend-dead', -3);
+  for (let i = 0; i < 8; i++) fadeLedger(c);
+  assert.deepEqual(c.ledger.map(e => [e.k, e.pts]), [['got', 1], ['friend-dead', -2]]);
+
+  // Recent ledger returns Thai sentences without numeric scores
+  const lines = recentLedgerSentences(c, 3);
+  assert.equal(lines.length, 2);
+  assert.equal(typeof lines[0].text, 'string');
+  assert.equal('pts' in lines[0], false);
+
+  // Investigate reveals want immediately
+  assert.equal(a.wantKnown, false);
+  assert.equal(investigateOfficer(S, a.id), '');
+  assert.equal(a.wantKnown, true);
+});
+
+test('Task 4: Act 1 disables omen/betrayal (resign only at <= -5), Act 2+ enforces omen before betrayal', () => {
+  // Act 1: even at -8 loyalty and 100% men, MUST NEVER trigger omen or betrayal
+  const S1 = createInitialState(13);
+  S1.act = 1;
+  S1.year = 1352;
+  S1.home.men = 150;
+  const o1 = createOfficer(S1, { want: 'เงิน', men: 150 });
+  addLedgerEntry(S1, o1, 'friend-dead', -3);
+  addLedgerEntry(S1, o1, 'stripped', -2);
+  addLedgerEntry(S1, o1, 'ignored', -2);
+  assert.equal(loyaltySum(o1), -7);
+
+  let resigned = false;
+  for (let step = 0; step < 30 && o1.status === 'active'; step++) {
+    S1.done = 5 + step;
+    const evs = stepOfficersSeason(S1, { act: 1 });
+    assert.equal(evs.some(e => e.type === 'omen' || e.type === 'betray'), false, 'Act 1 must never omen/betray');
+    if (evs.some(e => e.type === 'leave')) resigned = true;
+  }
+  assert.equal(resigned, true, 'Act 1 officer at <= -5 should eventually resign (25%/season)');
+  assert.equal(o1.status, 'left');
+
+  // Act 2+: must show omen first, never repeat consecutive omen key, and calm at >= -1
+  const S2 = createInitialState(19);
+  S2.act = 2;
+  S2.year = 1354;
+  S2.home.men = 200;
+  S2.factions.yuan.born = S2.factions.yuan.alive = true;
+  const o2 = createOfficer(S2, { want: 'ยศ', men: 100 }); // 50% power -> strong
+  addLedgerEntry(S2, o2, 'friend-dead', -3);
+  addLedgerEntry(S2, o2, 'moved', -1); // sum = -4
+
+  // Force omen with duration 2 (left = 3) using deterministic rng = 0.01 then 0.9 for duration 2
+  let call = 0;
+  const seq = [0.1, 0.9, 0.2, 0.3, 0.3, 0.3];
+  const ev1 = stepOfficersSeason(S2, { act: 2, rng: () => seq[call++] ?? 0.3 });
+  assert.equal(ev1[0].type, 'omen');
+  assert.equal(o2.omen.active, true);
+  assert.equal(o2.status, 'active');
+  const firstKey = o2.omen.lastKey;
+
+  // Next season while still angry -> 2nd omen with DIFFERENT key (never repeats lastKey)
+  const ev2 = stepOfficersSeason(S2, { act: 2, rng: () => 0.1 });
+  assert.equal(ev2[0].type, 'omen');
+  assert.notEqual(o2.omen.lastKey, firstKey, 'consecutive omen keys must not repeat');
+
+  // Calm officer to >= -1 -> omen clears!
+  addLedgerEntry(S2, o2, 'got', 2);
+  addLedgerEntry(S2, o2, 'got', 2); // sum = 0 >= -1
+  const ev3 = stepOfficersSeason(S2, { act: 2, rng: () => 0.1 });
+  assert.equal(ev3[0].type, 'saved-omen');
+  assert.equal(o2.omen.active, false);
+  assert.equal(o2.status, 'active');
+
+  // Arresting an innocent officer penalizes all other active officers with false-arrest (-1)
+  const o3 = createOfficer(S2, { want: 'เงิน', men: 10 });
+  const o4 = createOfficer(S2, { want: 'เกียรติ', men: 10 });
+  S2.home.orders = 4;
+  const arr = arrestOfficer(S2, o3.id, { rng: () => 0.9 });
+  assert.equal(arr.ok, true);
+  assert.equal(arr.resisted, false);
+  assert.equal(o3.status, 'arrested');
+  assert.equal(loyaltySum(o4), -1);
+  assert.equal(o4.ledger[0].k, 'false-arrest');
+});
+
+test('Task 4: verify-officers simulation has 0% betrayal without omen and matches OFFICERS.md ordering', () => {
+  const res = runOfficerVerification(200);
+  assert.equal(res.totalBetNoOmen, 0, 'betrayal without omen MUST be 0%');
+  const byName = Object.fromEntries(res.rows.map(r => [r.แบบ, r]));
+  assert.ok(byName['ดูแลคน รู้ใจ'].หักหลัง < byName['มือใหม่ จำได้บ้าง'].หักหลัง);
+  assert.ok(byName['มือใหม่ จำได้บ้าง'].หักหลัง < byName['ไม่เคยสนใจ'].หักหลัง);
+  assert.ok(byName['ไม่เคยสนใจ']['โดนอย่างน้อยครั้ง%'] === 100);
+});
+
+
 
