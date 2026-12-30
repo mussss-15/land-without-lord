@@ -4,6 +4,7 @@ import { loadContent } from './content/loader.js';
 import { createApp } from './ui/app.js';
 import { attachPanels } from './ui/panels.js';
 import { attachModals } from './ui/modals.js';
+import { attachWarView } from './ui/war-view.js';
 
 async function boot() {
   const root = document.getElementById('app');
@@ -12,6 +13,7 @@ async function boot() {
     const app = createApp(root, bundle);
     attachPanels(app);
     attachModals(app);
+    attachWarView(app);
     globalThis.__LWL_APP__ = app;
     app.render();
   } catch (err) {

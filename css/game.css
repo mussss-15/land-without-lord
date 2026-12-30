@@ -822,17 +822,18 @@ button:focus-visible, input:focus-visible {
   width: 100%;
   max-width: 560px;
   margin: auto;
+  color: var(--ink);
+}
+
+.overlay-inner:not(.g-scroll) {
   background: var(--paper);
   border: 3px solid var(--ink);
   box-shadow: 5px 5px 0 var(--ink);
   padding: 14px 16px 18px;
-  color: var(--ink);
 }
 
 .overlay-inner.g-scroll {
-  box-shadow: none;
-  border: none;
-  background: transparent;
+  padding: 4px 8px 8px;
 }
 
 .overlay-pic {
@@ -872,6 +873,7 @@ button:focus-visible, input:focus-visible {
   display: flex;
   flex-direction: column;
   background: #2b1713;
+  overflow: hidden;
 }
 
 .war-head {
@@ -895,12 +897,12 @@ button:focus-visible, input:focus-visible {
   flex: 1 1 auto;
   min-height: 180px;
   overflow: hidden;
-  display: grid;
-  place-items: end center;
   background: #a87c39;
 }
 
 .war-cv canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -935,6 +937,13 @@ button:focus-visible, input:focus-visible {
   padding: 8px 10px 10px;
   max-height: 48vh;
   overflow-y: auto;
+}
+
+.war-status {
+  margin: 0 0 6px;
+  text-align: center;
+  font-size: 13.5px;
+  line-height: 1.35;
 }
 
 .ln3 {
@@ -1118,8 +1127,8 @@ button:focus-visible, input:focus-visible {
 
   .war-screen {
     display: grid;
-    grid-template-columns: 1fr 440px;
-    grid-template-rows: auto 1fr;
+    grid-template-columns: minmax(0, 1fr) 440px;
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .war-head {
@@ -1128,15 +1137,18 @@ button:focus-visible, input:focus-visible {
 
   .war-cv {
     height: 100%;
+    min-height: 0;
   }
 
   .war-ctrl {
     max-height: none;
+    min-height: 0;
     border-top: 0;
     border-left: 3px solid var(--ink);
     display: flex;
     flex-direction: column;
     justify-content: center;
+    overflow-y: auto;
   }
 }
 
@@ -1158,6 +1170,11 @@ button:focus-visible, input:focus-visible {
   .pm button {
     min-width: 34px;
     min-height: 44px;
+  }
+  .od {
+    padding: 4px;
+    font-size: 13px;
+    white-space: nowrap;
   }
 }
 
