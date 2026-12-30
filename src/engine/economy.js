@@ -1,0 +1,634 @@
+// แกนเศรษฐกิจและคำสั่งบริหารพื้นฐาน (ไม่แตะ DOM/window ใช้ได้ทั้ง Node และเบราว์เซอร์)
+// ใช้ months() ตัวเดียวกับทั้งการคาดการณ์บนแถบบน ปฏิทิน 12 เดือน และคิดผลจริงตอนปิดฤดู
+
+import { BUILDINGS, C, EVENT_MODIFIERS, FORT, LOAD, WORDS } from './config.js';
+import { seasonIndex } from './state.js';
+
+export const R = Math.round;
+export const cut = (x, a, b) => Math.max(a, Math.min(b, x));
+
+export function sumJobs(jobs) {
+  return (jobs.farm || 0) + (jobs.forest || 0) + (jobs.craft || 0) + (jobs.haul || 0) + (jobs.build || 0);
+}
+
+export function people(S) {
+  return S.home.civ + S.home.men;
+}
+
+export function firstMonth(S) {
+  return S.q * 3 + 1;
+}
+
+export function need(S) {
+  if (S.q === 3) return 0;
+  if (S.q === 0) return Math.ceil(S.home.land / C.mu);
+  if (S.q === 1) return Math.ceil(S.home.sown / C.tend);
+  return Math.ceil(S.home.sown / C.mu);
+}
+
+export function idle(S) {
+  return S.home.hands - sumJobs(S.home.jobs);
+}
+
+export function hutCost(S) {
+  return {
+    wood: S.home.tents * 3,
+    work: Math.ceil(S.home.tents / 10),
+  };
+}
+
+export function buildingInfo(S, k) {
+  const base = BUILDINGS[k];
+  if (!base) return null;
+  if (k === 'huts') {
+    const hc = hutCost(S);
+    return { ...base, wood: hc.wood, work: hc.work };
+  }
+  return { ...base };
+}
+
+export function canalCoverage(S) {
+  return (S.home.built.canal ? FORT.canalLand : 0) + (S.home.built.canal2 ? FORT.canal2 : 0);
+}
+
+export function uncoveredLand(S) {
+  const area = S.home.sown || S.home.land;
+  return Math.max(0, area - canalCoverage(S));
+}
+
+export function care1(f, sown) {
+  return 0.6 + 0.4 * Math.min(1, (f * C.tend) / Math.max(1, sown));
+}
+
+export function crop(S, rain = 1) {
+  const f = S.home.jobs.farm;
+  const sown = S.q === 0 ? Math.min(S.home.land, f * C.mu) : S.home.sown;
+  const care = S.q === 0 ? 1 : S.q === 1 ? care1(f, sown) : S.home.care;
+  const reap = S.q === 2 ? Math.min(1, (f * C.mu) / Math.max(1, sown)) : 1;
+  return R(sown * care * reap * rain * (1 - C.seed));
+}
+
+// เดินข้าวทีละเดือน from ถึง to (เดือน 1-12, เกิน 12 คือปีหน้า) เกี่ยวข้าวเข้าต้นเดือน 8
+export function months(S, from, to, harvest, o = {}) {
+  let house = S.home.house;
+  let store = S.home.store;
+  const civ = S.home.civ + (o.civ || 0);
+  const men = S.home.men + (o.men || 0);
+  const out = [];
+  const x = { short: 0, tax: 0, share: 0, spoil: 0 };
+
+  for (let m = from; m <= to; m++) {
+    if ((m - 1) % 12 + 1 === 8) {
+      const t = R(harvest * C.taxes[S.home.tax]);
+      x.tax = t;
+      x.share = harvest - t;
+      house += harvest - t;
+      store += t;
+      if (store > S.home.cap) {
+        x.spoil = R((store - S.home.cap) * C.spoil);
+        store -= x.spoil;
+      }
+      if (o.quota) {
+        store = Math.max(0, store - o.quota);
+      }
+    }
+    const want = civ * C.eat;
+    const got = Math.min(house, want);
+    const ration = men * C.soldierEat;
+    const fed = Math.min(store, ration);
+    house -= got;
+    store -= fed;
+    x.short += want - got;
+    out.push({
+      m,
+      house,
+      store,
+      short: want > 0 ? 1 - got / want : 0,
+      thin: ration > 0 ? 1 - fed / ration : 0,
+    });
+  }
+  return { out, house, store, ...x };
+}
+
+// ปฏิทินข้าว 12 เดือนข้างหน้า
+export function calendar(S, o = {}) {
+  const a = firstMonth(S);
+  const harvest = S.q === 3 ? R(S.home.land * (1 - C.seed)) : crop(S);
+  const plannedQuota =
+    S.q < 3 && !S.local.sentQuota
+      ? S.local.send + (S.year >= 1352 && !S.local.sentR ? S.local.sendR : 0)
+      : 0;
+  return months(S, a, a + 11, harvest, { quota: plannedQuota, ...o });
+}
+
+export function runOut(c) {
+  const i = c.out.findIndex(x => x.short > 0.02);
+  return i < 0 ? 0 : ((c.out[i].m - 1) % 12) + 1;
+}
+
+export function output(S) {
+  const j = S.home.jobs;
+  const left = Math.max(0, S.home.men - S.home.arms);
+  const sets = S.home.built.smith ? Math.min(j.craft, left, Math.floor(S.home.iron / C.setIron)) : 0;
+  return {
+    wood: j.forest * C.log,
+    sets,
+    iron: sets * C.setIron,
+    silver: (j.craft - sets) * C.craft,
+  };
+}
+
+export function villageSilverIncome(S) {
+  if (S.year < 1352) return 0;
+  return S.local.villages.reduce((acc, v) => acc + (v.in && v.silver ? v.silver : 0), 0);
+}
+
+export function armyWage(S) {
+  if (S.year < 1352) return 0;
+  return Math.max(0, S.home.men - FORT.wageFree) * FORT.wage;
+}
+
+// ตัวเลข +/- บนแถบบน: คำนวณตรงกับลำดับจริงใน resolveSeasonEconomy()
+export function forecast(S) {
+  const a = firstMonth(S);
+  const h = S.q === 2 ? crop(S) : 0;
+  const z = months(S, a, a + 2, h);
+  let storeAfter = z.store;
+  if (S.q === 2) {
+    const sentQuota = R(Math.min(S.local.send, storeAfter));
+    storeAfter -= sentQuota;
+    if (S.year >= 1352) {
+      const sentRebel = R(Math.min(S.local.sendR, storeAfter));
+      storeAfter -= sentRebel;
+    }
+  }
+  const w = output(S);
+  const silverBefore = S.home.silver;
+  const silverRaw = silverBefore + w.silver + villageSilverIncome(S) - armyWage(S);
+  const silverAfter = Math.max(0, silverRaw);
+
+  let fireUse = 0;
+  if (S.q === 3) {
+    let civAtFire = S.home.civ;
+    if (S.home.away) {
+      civAtFire += S.home.away - R(S.home.away * 0.2);
+    }
+    if (z.short > 1) {
+      const ratio = z.short / Math.max(1, civAtFire * C.eat);
+      const d = R(civAtFire * ratio * 0.02);
+      const f = R(civAtFire * ratio * 0.04);
+      civAtFire = Math.max(0, civAtFire - d - f);
+    }
+    const peopleAtFire = civAtFire + S.home.men;
+    fireUse = Math.min(S.home.wood + w.wood, peopleAtFire * C.firewood);
+  }
+  const woodDelta = w.wood - fireUse;
+
+  return {
+    store: R(storeAfter - S.home.store),
+    house: R(z.house - S.home.house),
+    silver: R(silverAfter - silverBefore),
+    wood: R(woodDelta),
+    iron: 0 - R(w.iron),
+    short: z.short,
+    z,
+  };
+}
+
+export function addLog(S, k, v = {}, override = null) {
+  S.log.push({
+    y: override?.y ?? S.year,
+    q: override?.q ?? S.q,
+    k,
+    v,
+  });
+}
+
+export function trimJobs(S) {
+  S.home.hands = Math.max(0, R(S.home.hands));
+  let over = sumJobs(S.home.jobs) - S.home.hands;
+  if (over <= 0) return;
+  for (const k of ['craft', 'forest', 'build', 'haul', 'farm']) {
+    const d = cut(over, 0, S.home.jobs[k]);
+    S.home.jobs[k] -= d;
+    over -= d;
+  }
+}
+
+export function payOrder(S) {
+  if (S.home.orders < 1) return 'คำสั่งฤดูนี้หมดแล้ว';
+  S.home.orders--;
+  return '';
+}
+
+// ---------- คำสั่งฟรี ----------
+export function setJob(S, k, n) {
+  if (!(k in S.home.jobs)) return;
+  const min = k === 'haul' ? Math.ceil(S.home.hauled / C.haul) : 0;
+  S.home.jobs[k] = cut(R(n), min, S.home.jobs[k] + idle(S));
+}
+
+export function setTax(S, level) {
+  if (S.q === 3) return;
+  S.home.tax = cut(R(level), 0, C.taxes.length - 1);
+}
+
+export function setSendQuota(S, n) {
+  S.local.send = cut(R(n), 0, Math.max(0, S.local.quotaDue));
+}
+
+export function setDraft(S, n) {
+  S.local.draft = cut(R(n), 0, Math.max(0, S.local.draftDue));
+}
+
+export function setSendRebel(S, n) {
+  if (!S.local.rebelUnlocked) return;
+  S.local.sendR = cut(R(n), 0, Math.max(0, S.local.rebelDue));
+}
+
+// ---------- คำสั่งที่ใช้คำสั่งประจำฤดู ----------
+export function canBuild(S, k) {
+  const b = buildingInfo(S, k);
+  if (!b) return 'ไม่มีสิ่งก่อสร้างนี้';
+  if (S.year < b.minYear) return 'ยังไม่ปลดล็อกในปีนี้';
+  if (S.home.built[k] && !b.again) return 'สร้างแล้ว';
+  if (S.home.queue.some(x => x.k === k)) return 'กำลังทำ';
+  if (k === 'huts' && !S.home.tents) return 'ไม่มีคนอยู่เพิง';
+  if (S.home.wood < b.wood) return `ไม้ขาด ${R(b.wood - S.home.wood).toLocaleString('en')} ท่อน`;
+  if (S.home.iron < (b.iron || 0)) return 'เหล็กไม่พอ';
+  return S.home.orders < 1 ? 'คำสั่งหมด' : '';
+}
+
+export function build(S, k) {
+  const e = canBuild(S, k);
+  if (e) return e;
+  const b = buildingInfo(S, k);
+  payOrder(S);
+  S.home.wood -= b.wood;
+  S.home.iron -= b.iron || 0;
+  S.home.queue.push({
+    k,
+    need: b.work,
+    did: 0,
+    wood: b.wood,
+    iron: b.iron || 0,
+    at: seasonIndex(S),
+  });
+  return '';
+}
+
+export function cancel(S, k) {
+  const curT = seasonIndex(S);
+  const i = S.home.queue.findIndex(x => x.k === k && x.at === curT && !x.did);
+  if (i < 0) return 'ลงมือไปแล้ว';
+  const x = S.home.queue.splice(i, 1)[0];
+  S.home.wood += x.wood;
+  S.home.iron += x.iron;
+  S.home.orders++;
+  return '';
+}
+
+export function relief(S, n) {
+  n = R(n);
+  if (n < 1 || n > S.home.store) return 'ข้าวในยุ้งไม่พอ';
+  const e = payOrder(S);
+  if (e) return e;
+  S.home.store -= n;
+  S.home.house += n;
+  S.stats.given += n;
+  const monthlyEat = Math.max(1, S.home.civ * C.eat);
+  S.home.heart = cut(S.home.heart + (n / monthlyEat) * 5, 0, 100);
+  return '';
+}
+
+export function price(S, k, sell = false) {
+  const base = ({ rice: C.rice[S.q], wood: C.timber, iron: C.iron })[k];
+  if (base === undefined) return 0;
+  if (sell) return base * C.sell;
+  let mult = 1;
+  if (k === 'rice' && S.world.modifiers.ricePriceMult > 1 && seasonIndex(S) <= S.world.modifiers.ricePriceUntil) {
+    mult *= S.world.modifiers.ricePriceMult;
+  }
+  if (S.world.modifiers.saltShortage) {
+    mult *= EVENT_MODIFIERS.saltShortageBuyMult;
+  }
+  return base * mult;
+}
+
+export function tradeMax(S, k, sell = false) {
+  const load = LOAD[k];
+  if (!load) return 0;
+  const room = (S.home.jobs.haul * C.haul - S.home.hauled) / load;
+  const stock = sell
+    ? ({ rice: S.home.store, wood: S.home.wood, iron: S.home.iron })[k]
+    : S.home.silver / Math.max(1e-9, price(S, k, false));
+  return Math.max(0, Math.floor(Math.min(room, stock)));
+}
+
+export function trade(S, k, n, sell = false) {
+  n = R(n);
+  if (n < 1) return 'ใส่จำนวนก่อน';
+  if (n > tradeMax(S, k, sell)) return 'คนหาบหรือเงินไม่พอ';
+  const e = payOrder(S);
+  if (e) return e;
+  const field = ({ rice: 'store', wood: 'wood', iron: 'iron' })[k];
+  const dir = sell ? -1 : 1;
+  S.home[field] += dir * n;
+  S.home.silver -= dir * n * price(S, k, sell);
+  if (S.home.silver < 0 && S.home.silver > -1e-6) S.home.silver = 0;
+  S.home.hauled += n * LOAD[k];
+  return '';
+}
+
+export function recruitMax(S) {
+  return Math.max(0, Math.min(S.home.hands, Math.floor(people(S) * C.recruitCap) - S.home.men));
+}
+
+export function recruit(S, n) {
+  n = R(n);
+  if (n < 1 || n > recruitMax(S)) return 'เกณฑ์ได้ไม่เกิน 15% ของคนทั้งหมด';
+  const e = payOrder(S);
+  if (e) return e;
+  S.home.men += n;
+  S.home.civ -= n;
+  S.home.hands -= n;
+  S.home.vet = (S.home.vet * (S.home.men - n)) / S.home.men;
+  if (S.year === 1351) {
+    S.home.heart = cut(S.home.heart - n / 5, 0, 100);
+  } else {
+    S.home.heart = cut(S.home.heart - (n / Math.max(1, people(S))) * FORT.recruitHeart, 0, 100);
+  }
+  trimJobs(S);
+  return '';
+}
+
+export function train(S) {
+  if (S.home.vet > 1.5) return 'ฝึกเต็มที่แล้ว';
+  const e = payOrder(S);
+  if (e) return e;
+  S.home.vet = Math.min(2, S.home.vet + 1);
+  S.stats.trained++;
+  return '';
+}
+
+export function scout(S) {
+  if (S.local.campSeen) return 'รู้แล้ว';
+  const e = payOrder(S);
+  if (e) return e;
+  S.local.campSeen = true;
+  return '';
+}
+
+export function admit(S, n, strong = false) {
+  if (!S.crisis || S.crisis.on !== 'refugee') return 'ไม่มีเรื่องนี้';
+  const crowd = S.local.crowd;
+  n = cut(R(n), 0, crowd);
+  const no = crowd - n;
+  S.home.civ += n;
+  S.home.hands += R(n * (strong ? C.refugeeStrongHands : C.refugeeNormalHands));
+  S.home.tents += n;
+  S.local.refused = no;
+  S.local.foes = R(no * (strong ? C.refugeeStrongFoeRate : C.refugeeNormalFoeRate));
+  S.local.strong = Boolean(strong);
+  const ratio = crowd > 0 ? n / crowd : 0;
+  S.home.heart = cut(S.home.heart + ratio * 14 - 5 - (strong && n ? 8 : 0), 0, 100);
+  S.home.fame = cut(S.home.fame + ratio * 12, 0, 100);
+  S.crisis = null;
+  addLog(S, n ? 'admit' : 'refuse', { n, no, foes: S.local.foes });
+  return '';
+}
+
+export function askList(S) {
+  return [
+    ['ส่งข้าวส่วยครบ', S.local.sentQuota >= S.local.quotaDue],
+    ['ส่งคนขุดแม่น้ำครบ', S.local.sentDraft >= S.local.draftDue],
+    ['ปราบโจรได้', Boolean(S.local.campGone || S.stats.won)],
+    ['มีรั้วและหอ', Boolean((S.home.built.fence || S.home.built.earthwall) && S.home.built.tower)],
+  ];
+}
+
+export function ask(S) {
+  if (S.player.rank !== 'r1' || S.local.asked) return 'ถวายไปแล้ว';
+  if (S.q !== 3) return 'ราชสำนักรับพิจารณาหน้าหนาวเท่านั้น';
+  const e = payOrder(S);
+  if (e) return e;
+  S.local.asked = true;
+  return '';
+}
+
+export function word(k, v) {
+  const list = WORDS[k];
+  if (!list) return '';
+  return list[cut(Math.floor((v / 100) * list.length), 0, list.length - 1)];
+}
+
+// ---------- คำนวณช่วงปิดฤดู ขั้นต้น (ข้อ 7-10 ใน PLAN.md) ----------
+export function resolveSeasonEconomy(S) {
+  const a = firstMonth(S);
+  const rep = {
+    y: S.year,
+    q: S.q,
+    built: [],
+    before: { store: R(S.home.store), house: R(S.home.house), civ: people(S) },
+    wood: 0,
+    silver: 0,
+    sets: 0,
+    harvest: 0,
+    tax: 0,
+    spoil: 0,
+    short: 0,
+    sent: 0,
+    sentRebel: 0,
+    drought: 0,
+    saved: 0,
+    starved: 0,
+    fled: 0,
+    quit: 0,
+    unpaid: 0,
+    taxFled: 0,
+    cold: 0,
+    fire: 0,
+    back: 0,
+    asked: 0,
+    armyHungry: false,
+    battles: [],
+    events: [],
+    after: null,
+  };
+
+  // ข้อ 7: บังคับปิดวิกฤตคนอพยพที่ค้างอยู่
+  if (S.crisis && S.crisis.on === 'refugee') {
+    admit(S, 0, false);
+  }
+
+  // ข้อ 8: ผลิตผลและก่อสร้าง
+  const w = output(S);
+  const jobs = S.home.jobs;
+  S.home.wood += w.wood;
+  S.home.silver += w.silver;
+  S.home.iron -= w.iron;
+  S.home.arms += w.sets;
+  rep.wood = w.wood;
+  rep.silver = R(w.silver);
+  rep.sets = w.sets;
+
+  let b = jobs.build;
+  for (const x of S.home.queue) {
+    const d = Math.min(b, x.need - x.did);
+    x.did += d;
+    b -= d;
+  }
+  S.home.queue = S.home.queue.filter(x => {
+    if (x.did < x.need) return true;
+    rep.built.push(x.k);
+    if (x.k === 'clear') {
+      S.home.land += BUILDINGS.clear.land;
+    } else if (x.k === 'huts') {
+      S.home.tents = 0;
+    } else {
+      S.home.built[x.k] = 1;
+      if (BUILDINGS[x.k]?.cap) {
+        S.home.cap += BUILDINGS[x.k].cap;
+      }
+    }
+    addLog(S, 'built', { what: BUILDINGS[x.k].th });
+    return false;
+  });
+
+  // ข้อ 9: งานนาและภัยแล้ง (ใช้สูตรพื้นที่ครอบคลุมคลองตั้งแต่ฤดู 1 ตามข้อตกลงที่ 3)
+  if (S.q === 0) {
+    S.home.sown = Math.min(S.home.land, jobs.farm * C.mu);
+  }
+  if (S.q === 1) {
+    S.home.care = care1(jobs.farm, S.home.sown);
+    if (S.home.dry) {
+      const cov = canalCoverage(S);
+      const uncovered = Math.max(0, S.home.sown - cov);
+      const covered = Math.min(S.home.sown, cov);
+      if (uncovered <= 0) {
+        rep.saved = R(S.home.sown * (1 - C.dry));
+        addLog(S, 'dry-safe', { lost: rep.saved });
+      } else {
+        const lossRatio = (1 - C.dry) * (uncovered / Math.max(1, S.home.sown));
+        S.home.care *= 1 - lossRatio;
+        rep.drought = R(uncovered * (1 - C.dry));
+        rep.saved = R(covered * (1 - C.dry));
+        addLog(S, 'dry', { lost: rep.drought });
+      }
+    }
+  }
+  const h = S.q === 2 ? crop(S) : 0;
+
+  // ข้อ 10: ปากท้อง 3 เดือน ภาษี ส่วยหยวน เกณฑ์คน อดอยาก ฟืน และฎีกา
+  const z = months(S, a, a + 2, h);
+  S.home.house = z.house;
+  S.home.store = z.store;
+  rep.harvest = h;
+  rep.tax = z.tax;
+  rep.spoil = z.spoil;
+  rep.short = R(z.short);
+  if (h) addLog(S, 'harvest', { n: h, tax: z.tax });
+
+  if (S.q === 2) {
+    if (S.home.tax >= 3) S.stats.highTaxUsed = true;
+    S.home.heart = cut(S.home.heart + C.taxHeart[S.home.tax], 0, 100);
+    const n = R(Math.min(S.local.send, S.home.store));
+    S.home.store -= n;
+    S.local.sentQuota = n;
+    rep.sent = n;
+    S.factions.yuan.affinity = cut(
+      S.factions.yuan.affinity + (n / Math.max(1, S.local.quotaDue) - 0.8) * 40,
+      0,
+      100,
+    );
+    addLog(S, n >= S.local.quotaDue ? 'quota-full' : 'quota-short', {
+      n,
+      miss: Math.max(0, S.local.quotaDue - n),
+    });
+  }
+
+  if (S.q === 0) {
+    const pplBefore = people(S);
+    const n = cut(R(S.local.draft), 0, Math.max(0, S.home.civ));
+    S.local.sentDraft = n;
+    S.home.civ -= n;
+    S.home.hands = Math.max(0, S.home.hands - n);
+    S.home.away = n;
+    S.factions.yuan.affinity = cut(
+      S.factions.yuan.affinity + (n / Math.max(1, S.local.draftDue) - 0.6) * 20,
+      0,
+      100,
+    );
+    if (S.year === 1351) {
+      S.home.heart = cut(S.home.heart - n / 4, 0, 100);
+    } else {
+      S.home.heart = cut(S.home.heart - (n / Math.max(1, pplBefore)) * FORT.draftHeart, 0, 100);
+    }
+    if (n) addLog(S, 'draft', { n });
+  }
+
+  if (S.q === 3 && S.home.away) {
+    const d = R(S.home.away * 0.2);
+    S.home.civ += S.home.away - d;
+    S.home.hands += S.home.away - d;
+    S.stats.dead += d;
+    rep.back = S.home.away - d;
+    addLog(S, 'back', { n: S.home.away - d, d });
+    S.home.away = 0;
+  }
+
+  if (z.short > 1) {
+    const ratio = z.short / Math.max(1, S.home.civ * C.eat);
+    const d = R(S.home.civ * ratio * 0.02);
+    const f = R(S.home.civ * ratio * 0.04);
+    S.home.civ = Math.max(0, S.home.civ - d - f);
+    S.home.hands = Math.max(0, S.home.hands - R((d + f) * 0.45));
+    S.stats.dead += d;
+    S.stats.fled += f;
+    S.home.heart = cut(S.home.heart - ratio * 14, 0, 100);
+    S.stats.hungry += z.short;
+    rep.starved = d;
+    rep.fled = f;
+    addLog(S, 'hunger', { d, f });
+  }
+
+  const thin = z.out.reduce((acc, m) => acc + m.thin, 0);
+  if (thin > 0.1) {
+    const d = Math.min(S.home.men, R(S.home.men * thin * 0.12));
+    S.home.men -= d;
+    S.home.arms = Math.min(S.home.arms, S.home.men);
+    S.home.civ += d;
+    S.home.hands += d;
+    rep.quit = d;
+    rep.armyHungry = true;
+  }
+
+  if (S.q === 3) {
+    const want = people(S) * C.firewood;
+    const miss = Math.max(0, want - S.home.wood);
+    S.home.wood = Math.max(0, S.home.wood - want);
+    rep.fire = R(want);
+    const d = R((want > 0 ? S.home.civ * (miss / want) * 0.03 : 0) + S.home.tents * 0.06);
+    if (d) {
+      S.home.civ = Math.max(0, S.home.civ - d);
+      S.home.hands = Math.max(0, S.home.hands - R(d * 0.45));
+      S.stats.dead += d;
+      S.home.heart = cut(S.home.heart - 8, 0, 100);
+      rep.cold = d;
+      addLog(S, 'cold', { d });
+    }
+  }
+
+  if (S.local.asked && S.player.rank === 'r1') {
+    const ok = askList(S).every(x => x[1]);
+    if (ok) {
+      S.player.rank = 'r2';
+      S.home.fame = cut(S.home.fame + 15, 0, 100);
+    }
+    rep.asked = ok ? 1 : -1;
+    addLog(S, ok ? 'promoted' : 'ignored');
+  }
+
+  rep.after = { store: R(S.home.store), house: R(S.home.house), civ: people(S) };
+  return rep;
+}
