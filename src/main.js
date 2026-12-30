@@ -2,12 +2,14 @@
 
 import { loadContent } from './content/loader.js';
 import { createApp } from './ui/app.js';
+import { attachPanels } from './ui/panels.js';
 
 async function boot() {
   const root = document.getElementById('app');
   try {
     const bundle = await loadContent('.');
     const app = createApp(root, bundle);
+    attachPanels(app);
     globalThis.__LWL_APP__ = app;
     app.render();
   } catch (err) {

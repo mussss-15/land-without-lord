@@ -522,9 +522,9 @@ button:focus-visible, input:focus-visible {
 }
 
 .work-close {
-  position: sticky;
-  float: right;
-  top: 0;
+  position: absolute;
+  right: 12px;
+  top: 12px;
   width: 44px;
   height: 44px;
   border: 2px solid var(--ink);
