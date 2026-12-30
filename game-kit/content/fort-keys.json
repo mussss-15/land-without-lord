@@ -1,0 +1,201 @@
+{
+ "MATTERS": {
+  "wage": [
+   "have",
+   "need"
+  ],
+  "unguarded": [
+   "village"
+  ],
+  "ask-guard": [
+   "village"
+  ],
+  "ask-rice": [
+   "village"
+  ],
+  "restless": [
+   "n",
+   "need",
+   "village"
+  ],
+  "proud": [
+   "n"
+  ],
+  "rebel-ask": [
+   "n",
+   "set"
+  ],
+  "rebel-angry": [],
+  "court-angry": [],
+  "both-paid": [],
+  "quota": [
+   "n",
+   "set"
+  ],
+  "draft": [
+   "n",
+   "set"
+  ],
+  "gap": [
+   "lack",
+   "month",
+   "store"
+  ],
+  "army-rice": [
+   "n"
+  ],
+  "uncovered": [
+   "n"
+  ],
+  "no-wall": [
+   "foes",
+   "men"
+  ],
+  "bad-arms": [
+   "n"
+  ],
+  "tax-flee": [
+   "n"
+  ],
+  "wave-foe": [
+   "n"
+  ],
+  "raid-soon": [
+   "foes"
+  ],
+  "fort-list": [
+   "n"
+  ],
+  "first-officer": [
+   "n",
+   "name"
+  ]
+ },
+ "CRISES": {
+  "refugee": [
+   "n"
+  ],
+  "two-envoys": [
+   "men",
+   "rice"
+  ]
+ },
+ "OMENS": {
+  "late": [
+   "name"
+  ],
+  "horses": [
+   "name"
+  ],
+  "family": [
+   "name"
+  ],
+  "silent": [
+   "name"
+  ],
+  "visitor": [
+   "faction",
+   "name"
+  ],
+  "men": [
+   "name"
+  ],
+  "rice": [
+   "name"
+  ],
+  "gate": [
+   "name"
+  ],
+  "ask": [
+   "name"
+  ]
+ },
+ "SAYS": {
+  "got": [],
+  "ignored": [],
+  "other": [],
+  "envy": [],
+  "moved": [],
+  "hungry": [],
+  "saved": [],
+  "friend-dead": [],
+  "false-arrest": [],
+  "stripped": [],
+  "leave": [],
+  "betray": [],
+  "fight-arrest": []
+ },
+ "LINES": {
+  "join": [
+   "n",
+   "village"
+  ],
+  "taken": [
+   "dead",
+   "village"
+  ],
+  "take-failed": [
+   "dead",
+   "village"
+  ],
+  "revolt": [
+   "n",
+   "village"
+  ],
+  "built": [
+   "what"
+  ],
+  "fort": [],
+  "hired": [
+   "n"
+  ],
+  "unpaid": [
+   "n"
+  ],
+  "rebel-sent": [
+   "n"
+  ],
+  "rebel-short": [
+   "n",
+   "set"
+  ],
+  "raid-won": [
+   "dead",
+   "n"
+  ],
+  "raid-lost": [
+   "killed",
+   "loot"
+  ],
+  "village-hit": [
+   "killed",
+   "village"
+  ],
+  "forage-won": [
+   "faction"
+  ],
+  "forage-lost": [
+   "faction"
+  ],
+  "tax-fled": [
+   "n"
+  ],
+  "close-won": [
+   "dead",
+   "faction"
+  ],
+  "close-lost": [
+   "faction",
+   "village"
+  ]
+ },
+ "TITLES": [
+  "shield",
+  "taker",
+  "two-books",
+  "loyal-fort",
+  "red-fort",
+  "empty-barracks",
+  "survivor"
+ ]
+}
