@@ -478,3 +478,394 @@ test('Task 2: Year 1 battles (army, foe, War.Engine, settleBattle camp & raid)',
   assert.equal(S2.log[S2.log.length - 1].q, 2);
 });
 
+// ==================== Task 3 Tests ====================
+import {
+  hire,
+  hireMax,
+  setSendRebel,
+  fortChecklist,
+  isFortQualified,
+  resolvePostFoodEconomy,
+  resolvePostBattleMoodAndFort,
+} from '../src/engine/economy.js';
+import {
+  villageName,
+  getVillage,
+  totalVillageGuards,
+  homeMen,
+  protectVillage,
+  setVillageGuard,
+  aidVillage,
+  absorbVillage,
+  stepVillageTrustAndJoin,
+  stepVillageRevolts,
+  villageMapOwners,
+} from '../src/engine/villages.js';
+import {
+  frontUnit,
+  backUnit,
+  getActiveGeneralBonus,
+  createForceVillageBattleSpec,
+  buildSeasonalBattles,
+  createTwoEnvoysCrisis,
+  evaluateTwoEnvoys,
+  resolveTwoEnvoys,
+} from '../src/engine/battle.js';
+
+function getWarEngine() {
+  const prevWin = globalThis.window;
+  globalThis.window = globalThis;
+  require('../game-kit/js/war.js');
+  const Engine = globalThis.War.Engine;
+  globalThis.window = prevWin;
+  return Engine;
+}
+
+test('Task 3: Year 2 fort buildings, troop equipment upgrade, hire, and negative wage desertion', () => {
+  const S = createInitialState(12);
+  S.year = 1352;
+  S.q = 0;
+  S.home.orders = 4;
+  S.home.ordersMax = 4;
+  S.home.wood = 4000;
+  S.home.silver = 150;
+  S.home.men = 100;
+  S.home.arms = 20;
+
+  assert.equal(frontUnit(S), 'fork');
+  assert.equal(backUnit(S), 'sling');
+
+  // Hire mercenaries (come with arms)
+  assert.equal(hireMax(S), 40);
+  assert.equal(hire(S, 40), '');
+  assert.equal(S.home.men, 140);
+  assert.equal(S.home.arms, 60);
+  assert.equal(S.home.silver, 30);
+  assert.equal(S.log[S.log.length - 1].k, 'hired');
+
+  // Build granary2 & barracks
+  assert.equal(build(S, 'granary2'), '');
+  assert.equal(build(S, 'barracks'), '');
+  S.home.jobs.build = 200;
+  S.home.jobs.craft = 0;
+  S.home.silver = 5; // wage for 140 men = (140 - 60) * 0.25 = 20 -> silver will go -15!
+
+  const rep = resolveSeasonEconomy(S);
+  assert.equal(S.home.built.granary2, 1);
+  assert.equal(S.home.built.barracks, 1);
+  assert.equal(S.home.cap, 3500);
+
+  // Post-food wage shortfall -> soldiers return to farming
+  resolvePostFoodEconomy(S, rep);
+  assert.equal(S.home.silver, 0);
+  const expectedQuit = Math.round((15 / 0.25) * 0.5); // 30 men
+  assert.equal(rep.unpaid, expectedQuit);
+  assert.equal(S.stats.unpaid, expectedQuit);
+  assert.equal(S.home.men, 140 - expectedQuit);
+  assert.equal(S.log.some(l => l.k === 'unpaid' && l.v.n === expectedQuit), true);
+
+  // Equipment upgrades with >=60% arms + barracks
+  S.home.arms = S.home.men;
+  assert.equal(frontUnit(S), 'spear');
+  assert.equal(backUnit(S), 'hunter');
+
+  // Without barracks -> bamboo + sling
+  S.home.built.barracks = 0;
+  assert.equal(frontUnit(S), 'bamboo');
+  assert.equal(backUnit(S), 'sling');
+});
+
+test('Task 3: 5 villages trust/join (Meng half rate), force capture, and revolt when guard < 20', () => {
+  const Engine = getWarEngine();
+  const S = createInitialState(21);
+  S.year = 1352;
+  S.q = 0;
+  S.home.orders = 4;
+  S.home.men = 120;
+  S.home.store = 500;
+
+  // Map owners start all neutral (including ferry per Rule #8)
+  const owners0 = villageMapOwners(S);
+  assert.deepEqual(owners0, {
+    bai: 'neutral',
+    huang: 'neutral',
+    mkt: 'neutral',
+    ferry: 'neutral',
+    meng: 'neutral',
+  });
+
+  // Protect bai (+1/season) and aid bai (+1) -> total +2 at end of season 1, joins at +3
+  assert.equal(protectVillage(S, 'bai'), '');
+  assert.equal(totalVillageGuards(S), 15);
+  assert.equal(homeMen(S), 105);
+  assert.equal(aidVillage(S, 'bai'), '');
+  assert.equal(getVillage(S, 'bai').trust, 1);
+
+  // Aid meng (proud -> +0.5 only!)
+  assert.equal(aidVillage(S, 'meng'), '');
+  assert.equal(getVillage(S, 'meng').trust, 0.5);
+
+  // End season 1: bai guard (+1 -> 2), not yet joined
+  stepVillageTrustAndJoin(S);
+  assert.equal(getVillage(S, 'bai').trust, 2);
+  assert.equal(getVillage(S, 'bai').in, false);
+
+  // End season 2: bai guard (+1 -> 3), joins peacefully!
+  const civBefore = S.home.civ;
+  stepVillageTrustAndJoin(S);
+  assert.equal(getVillage(S, 'bai').in, true);
+  assert.equal(S.home.civ, civBefore + 420);
+  assert.equal(S.stats.joinedPeaceful, 1);
+  assert.equal(villageMapOwners(S).bai, 'us');
+
+  // Free guard adjustment for joined village
+  assert.equal(setVillageGuard(S, 'bai', 0), '');
+  assert.equal(getVillage(S, 'bai').guard, 0);
+
+  // Force capture meng uses siege1 field; huang uses village field
+  S.home.orders = 4;
+  S.home.men = 200;
+  const mengAttempt = createForceVillageBattleSpec(S, 'meng', Engine);
+  assert.equal(mengAttempt.ok, true);
+  assert.equal(mengAttempt.spec.field, 'siege1');
+  const huangAttempt = createForceVillageBattleSpec(S, 'huang', Engine);
+  assert.equal(huangAttempt.ok, true);
+  assert.equal(huangAttempt.spec.field, 'village');
+
+  // Settle forced capture win
+  settleBattle(S, huangAttempt.spec, { win: true, us: [{ dead: 4 }], foe: [{ dead: 15 }], captured: 0 });
+  const huang = getVillage(S, 'huang');
+  assert.equal(huang.in, true);
+  assert.equal(huang.bySword, 1);
+  assert.equal(S.log[S.log.length - 1].k, 'taken');
+
+  // Safe from revolt when guard >= 20
+  setVillageGuard(S, 'huang', 20);
+  for (let i = 0; i < 9; i++) {
+    S.done = i;
+    stepVillageRevolts(S);
+  }
+  assert.equal(huang.in, true);
+  assert.equal(huang.bySword, 0, 'bySword should clear after 8 seasons');
+
+  // Revolt occurs across seeds when bySword active and guard < 20
+  let revolted = false;
+  for (let seed = 1; seed <= 50; seed++) {
+    const RState = createInitialState(seed);
+    RState.year = 1352;
+    RState.done = 5;
+    const v = getVillage(RState, 'huang');
+    absorbVillage(RState, v, true);
+    v.guard = 0;
+    const res = stepVillageRevolts(RState);
+    if (res.length > 0) {
+      revolted = true;
+      assert.equal(v.in, false);
+      assert.equal(v.trust, -1);
+      assert.equal(RState.stats.revolts, 1);
+      assert.equal(RState.log[RState.log.length - 1].k, 'revolt');
+      break;
+    }
+  }
+  assert.equal(revolted, true, 'expected unguarded captured village to revolt on some seed');
+});
+
+test('Task 3: rebel tribute, bothCap 55, heavy tax flee, forage battles, and fort qualification', () => {
+  const Engine = getWarEngine();
+  const S = createInitialState(33);
+  S.year = 1352;
+  S.q = 2;
+  S.home.civ = 2100;
+  S.home.men = 160;
+  S.home.store = 1500;
+  S.home.silver = 500;
+  S.home.built.earthwall = 1;
+  S.home.built.barracks = 1;
+  S.local.rebelUnlocked = true;
+  S.local.quotaDue = 500;
+  S.local.send = 500;
+  S.local.rebelDue = 400;
+  setSendRebel(S, 400);
+  S.factions.yuan.affinity = 80;
+  S.local.rebelAffinity = 80;
+  S.home.tax = 4; // 45% -> 11% flee
+
+  const rep = resolveSeasonEconomy(S);
+  resolvePostFoodEconomy(S, rep);
+  // Both paid > 50% -> both capped at 55!
+  assert.equal(S.factions.yuan.affinity, 55);
+  assert.equal(S.local.rebelAffinity, 55);
+  assert.equal(S.stats.usedTwoBooks, true);
+  assert.ok(rep.taxFled > 0);
+  assert.equal(S.log.some(l => l.k === 'tax-fled'), true);
+
+  // Fort qualification check
+  S.home.civ = 2100;
+  S.home.men = 160;
+  S.home.store = 500;
+  S.home.heart = 60;
+  assert.equal(isFortQualified(S), true);
+  assert.equal(fortChecklist(S).every(x => x[1]), true);
+  resolvePostBattleMoodAndFort(S, rep);
+  assert.equal(S.tier, 2);
+  assert.equal(S.home.fortReachedAt, S.done + 1);
+
+  // Spring forage battle when rebel < 30 and yuan < 25
+  const S2 = createInitialState(33);
+  S2.year = 1352;
+  S2.q = 0;
+  S2.local.rebelAffinity = 20;
+  S2.factions.yuan.affinity = 15;
+  const springBattles = buildSeasonalBattles(S2, Engine);
+  assert.equal(springBattles.length, 2);
+  assert.equal(springBattles[0].where, 'forage');
+  assert.equal(springBattles[0].attacker, 'rebel');
+  assert.equal(springBattles[1].where, 'forage');
+  assert.equal(springBattles[1].attacker, 'yuan');
+});
+
+test('Task 3: two-envoys all modes (one 1x, both 0.6x, none 1.6x, half 1.3x), guard=0, loss penalties, and log keys', () => {
+  const Engine = getWarEngine();
+
+  function makeFortState(seed = 77) {
+    const S = createInitialState(seed);
+    S.year = 1353;
+    S.q = 3;
+    S.done = 11;
+    S.tier = 2;
+    S.home.civ = 2400;
+    S.home.men = 200;
+    S.home.arms = 200;
+    S.home.store = 1000;
+    S.home.built.earthwall = 1;
+    S.home.built.barracks = 1;
+    S.factions.yuan.affinity = 70;
+    S.local.rebelAffinity = 40;
+    // Join bai (pop 420) and mkt (pop 300) with guards posted
+    const bai = getVillage(S, 'bai');
+    const mkt = getVillage(S, 'mkt');
+    bai.in = true; bai.guard = 15;
+    mkt.in = true; mkt.guard = 20;
+    S.crisis = createTwoEnvoysCrisis(S);
+    return S;
+  }
+
+  // Case 1: One side paid full (yuan) -> 1.0x, +40 help (yuan affinity 70 >= 65), rebel attacks
+  const S1 = makeFortState();
+  assert.equal(S1.crisis.rice, 300);
+  assert.equal(S1.crisis.men, 70);
+  const evOne = evaluateTwoEnvoys(S1, { yuanRice: 300, yuanMen: 70, rebelRice: 0, rebelMen: 0 });
+  assert.equal(evOne.mode, 'one');
+  assert.equal(evOne.scale, 1);
+  assert.equal(evOne.attacker, 'rebel');
+  assert.equal(evOne.gaveTo, 'yuan');
+  assert.equal(evOne.helpMen, 40);
+
+  const resOne = resolveTwoEnvoys(S1, { yuanRice: 300, yuanMen: 70, rebelRice: 0, rebelMen: 0 }, Engine);
+  assert.equal(totalVillageGuards(S1), 0, 'all village guards must be recalled (guard=0)');
+  assert.equal(S1.home.store, 700);
+  assert.equal(S1.home.men, 200 - 70 + 40);
+  assert.equal(S1.stats.helped, true);
+  assert.equal(resOne.spec.field, 'rampart');
+  // Lose close battle -> loses half store, smallest pop village (mkt 300 < bai 420), sets lord='rebel', does NOT set over
+  settleBattle(S1, resOne.spec, { win: false, us: [{ dead: 25 }], foe: [{ dead: 10 }], captured: 0 });
+  assert.equal(S1.home.store, 350);
+  assert.equal(getVillage(S1, 'mkt').in, false, 'smallest pop village mkt should be lost');
+  assert.equal(getVillage(S1, 'bai').in, true, 'larger village bai should remain');
+  assert.equal(S1.diplomacy.lord, 'rebel');
+  assert.equal(S1.stats.over, null);
+  assert.equal(S1.log[S1.log.length - 1].k, 'close-lost');
+  assert.equal(S1.log[S1.log.length - 1].v.village, villageName('mkt'));
+
+  // Case 1b: One side paid full, lost with NO joined villages -> close-lost-bare
+  const S1b = makeFortState();
+  for (const v of S1b.local.villages) { v.in = false; v.guard = 0; }
+  const resOneBare = resolveTwoEnvoys(S1b, { yuanRice: 300, yuanMen: 70, rebelRice: 0, rebelMen: 0 }, Engine);
+  settleBattle(S1b, resOneBare.spec, { win: false, us: [{ dead: 10 }], foe: [{ dead: 5 }], captured: 0 });
+  assert.equal(S1b.home.store, 350);
+  assert.equal(S1b.diplomacy.lord, 'rebel');
+  assert.equal(S1b.log[S1b.log.length - 1].k, 'close-lost-bare');
+
+  // Case 2: Both sides paid full -> 0.6x, no help, both affinities capped at 55, lower affinity (rebel 40 < yuan 70) attacks
+  const S2 = makeFortState();
+  const evBoth = evaluateTwoEnvoys(S2, { yuanRice: 300, yuanMen: 70, rebelRice: 300, rebelMen: 70 });
+  assert.equal(evBoth.mode, 'both');
+  assert.equal(evBoth.scale, 0.6);
+  assert.equal(evBoth.helpMen, 0);
+  assert.equal(evBoth.attacker, 'rebel');
+  const resBoth = resolveTwoEnvoys(S2, { yuanRice: 300, yuanMen: 70, rebelRice: 300, rebelMen: 70 }, Engine);
+  assert.equal(S2.factions.yuan.affinity, 55);
+  assert.equal(S2.local.rebelAffinity, 40);
+  assert.equal(totalVillageGuards(S2), 0);
+  // Test close-lost-both + lost-village
+  settleBattle(S2, resBoth.spec, { win: false, us: [{ dead: 10 }], foe: [{ dead: 5 }], captured: 0 });
+  const logs2 = S2.log.slice(-2).map(l => l.k);
+  assert.deepEqual(logs2, ['close-lost-both', 'lost-village']);
+
+  // Case 3: Neither paid (0/0) -> 1.6x, no help!
+  const S3 = makeFortState();
+  const evNone = evaluateTwoEnvoys(S3, { yuanRice: 0, yuanMen: 0, rebelRice: 0, rebelMen: 0 });
+  assert.equal(evNone.mode, 'none');
+  assert.ok(Math.abs(evNone.scale - 1.6) < 1e-9, `expected 1.6x, got ${evNone.scale}`);
+  assert.equal(evNone.helpMen, 0);
+  const expectedFoeNone = Math.round((300 + (2400 + 200) * 0.028) * 1.6);
+  assert.equal(evNone.foeTotal, expectedFoeNone);
+  const resNone = resolveTwoEnvoys(S3, { yuanRice: 0, yuanMen: 0, rebelRice: 0, rebelMen: 0 }, Engine);
+  settleBattle(S3, resNone.spec, { win: true, us: [{ dead: 20 }], foe: [{ dead: 100 }], captured: 0 });
+  assert.equal(S3.log[S3.log.length - 1].k, 'close-won-none');
+
+  // Case 4: Half paid (50% to yuan, 0% to rebel) -> 1.3x, no help!
+  const S4 = makeFortState();
+  const evHalf = evaluateTwoEnvoys(S4, { yuanRice: 150, yuanMen: 35, rebelRice: 0, rebelMen: 0 });
+  assert.equal(evHalf.mode, 'none');
+  assert.ok(Math.abs(evHalf.scale - 1.3) < 1e-9, `expected 1.3x, got ${evHalf.scale}`);
+  assert.equal(evHalf.helpMen, 0);
+  assert.equal(evHalf.attacker, 'rebel');
+  const resHalf = resolveTwoEnvoys(S4, { yuanRice: 150, yuanMen: 35, rebelRice: 0, rebelMen: 0 }, Engine);
+  settleBattle(S4, resHalf.spec, { win: false, us: [{ dead: 20 }], foe: [{ dead: 10 }], captured: 0 });
+  assert.deepEqual(S4.log.slice(-2).map(l => l.k), ['close-lost-none', 'lost-village']);
+});
+
+test('Task 3: general bonus (gen) is disabled at tier 1 and enabled at tier >= 2', () => {
+  const Engine = getWarEngine();
+  const S = createInitialState(50);
+  S.home.men = 120;
+  S.officers.list.push({
+    id: 1,
+    role: 'vanguard',
+    seed: 19421,
+    name: 'อู๋หย่งจง',
+    specialty: 'combat',
+    want: 'เกียรติ',
+    wantKnown: false,
+    joinedAt: 5,
+    location: 'home',
+    men: 100,
+    rank: 1,
+    ledger: [],
+    rewardDue: [],
+    omen: { active: false, left: 0, lurer: null, lastKey: null },
+    lastSayKey: null,
+    status: 'active',
+  });
+
+  // tier === 1 -> gen MUST be null
+  S.tier = 1;
+  assert.equal(getActiveGeneralBonus(S), null);
+  const spec1 = createYear1BattleSpec(S, 'camp');
+  const ab1 = startBattleEngine(S, spec1, Engine);
+  assert.equal(ab1.engine.gen[0], null);
+
+  // tier === 2 -> gen MUST be active
+  S.tier = 2;
+  const bonus = getActiveGeneralBonus(S);
+  assert.ok(bonus && typeof bonus.บุก === 'number' && bonus.บุก > 0);
+  const ab2 = startBattleEngine(S, spec1, Engine);
+  assert.deepEqual(ab2.engine.gen[0], bonus);
+
+  // Explicit disableGen override (for verify-fort.js Round 1)
+  const abDisabled = startBattleEngine(S, spec1, Engine, { disableGen: true });
+  assert.equal(abDisabled.engine.gen[0], null);
+});
+
+

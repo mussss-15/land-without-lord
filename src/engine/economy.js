@@ -416,6 +416,45 @@ export function ask(S) {
   return '';
 }
 
+export function hireMax(S) {
+  if (S.year < 1352) return 0;
+  return Math.max(0, Math.min(FORT.hireMax, Math.floor(S.home.silver / FORT.hire)));
+}
+
+export function hire(S, n) {
+  if (S.year < 1352) return 'ยังไม่มีทหารแตกทัพให้จ้าง';
+  const count = R(Math.min(n, FORT.hireMax, S.home.silver / FORT.hire));
+  if (count < FORT.hireMin) return 'จ้างอย่างน้อย 5 คนหรือเงินไม่พอ';
+  const e = payOrder(S);
+  if (e) return e;
+  S.home.silver -= count * FORT.hire;
+  S.home.men += count;
+  S.home.arms += count;
+  addLog(S, 'hired', { n: count });
+  return '';
+}
+
+export function fortChecklist(S) {
+  const needStore = Math.ceil(S.home.men * C.soldierEat * FORT.fort.months);
+  return [
+    [`ประชากรอย่างน้อย ${FORT.fort.people.toLocaleString('en')} คน`, people(S) >= FORT.fort.people],
+    [`ทหารประจำอย่างน้อย ${FORT.fort.men} คน`, S.home.men >= FORT.fort.men],
+    ['มีกำแพงดิน', Boolean(S.home.built.earthwall)],
+    ['มีโรงทหาร', Boolean(S.home.built.barracks)],
+    [`ยุ้งหลวงมีข้าวเลี้ยงทหารครบ 6 เดือน (${needStore.toLocaleString('en')} สือ)`, S.home.store >= S.home.men * C.soldierEat * FORT.fort.months],
+  ];
+}
+
+export function isFortQualified(S) {
+  return (
+    people(S) >= FORT.fort.people &&
+    S.home.men >= FORT.fort.men &&
+    Boolean(S.home.built.earthwall) &&
+    Boolean(S.home.built.barracks) &&
+    S.home.store >= S.home.men * C.soldierEat * FORT.fort.months
+  );
+}
+
 export function word(k, v) {
   const list = WORDS[k];
   if (!list) return '';
@@ -425,6 +464,7 @@ export function word(k, v) {
 // ---------- คำนวณช่วงปิดฤดู ขั้นต้น (ข้อ 7-10 ใน PLAN.md) ----------
 export function resolveSeasonEconomy(S) {
   const a = firstMonth(S);
+  const wageDue = armyWage(S);
   const rep = {
     y: S.year,
     q: S.q,
@@ -444,6 +484,8 @@ export function resolveSeasonEconomy(S) {
     starved: 0,
     fled: 0,
     quit: 0,
+    wageDue,
+    villageSilver: 0,
     unpaid: 0,
     taxFled: 0,
     cold: 0,
@@ -451,6 +493,9 @@ export function resolveSeasonEconomy(S) {
     back: 0,
     asked: 0,
     armyHungry: false,
+    joinedVillages: [],
+    revolts: [],
+    reachedFort: false,
     battles: [],
     events: [],
     after: null,
@@ -631,4 +676,94 @@ export function resolveSeasonEconomy(S) {
 
   rep.after = { store: R(S.home.store), house: R(S.home.house), civ: people(S) };
   return rep;
+}
+
+// ขั้นที่ 11: รายได้หมู่บ้าน ค่าจ้างทหาร (หลังกินข้าวตามข้อ จ) ส่วยผ้าแดง หนีภาษี bothCap — เฉพาะปี 2 ขึ้นไป
+export function resolvePostFoodEconomy(S, rep) {
+  if (S.year < 1352) return;
+
+  const vSilver = villageSilverIncome(S);
+  const wage = rep.wageDue ?? armyWage(S);
+  rep.villageSilver = vSilver;
+  S.home.silver += vSilver - wage;
+  if (S.home.silver < 0) {
+    const d = Math.min(S.home.men, R((-S.home.silver / FORT.wage) * 0.5));
+    S.home.men -= d;
+    S.home.arms = Math.min(S.home.arms, S.home.men);
+    S.home.civ += d;
+    S.home.hands += d;
+    S.home.silver = 0;
+    S.stats.unpaid += d;
+    rep.unpaid = d;
+    if (d > 0) addLog(S, 'unpaid', { n: d });
+  }
+
+  if (S.q === 2) {
+    const n = R(Math.min(S.local.sendR, S.home.store));
+    S.home.store -= n;
+    S.local.sentR = n;
+    rep.sentRebel = n;
+    const f = n / Math.max(1, S.local.rebelDue);
+    S.local.rebelAffinity = cut(S.local.rebelAffinity + (f - 0.55) * 45, 0, 100);
+    if (f > 0.5) {
+      S.factions.yuan.affinity = cut(S.factions.yuan.affinity - 14 * f, 0, 100);
+    }
+    if (S.local.sentQuota > S.local.quotaDue * 0.5) {
+      S.local.rebelAffinity = cut(S.local.rebelAffinity - 6, 0, 100);
+    }
+    if (S.local.rebelDue > 0) {
+      if (n >= S.local.rebelDue) {
+        addLog(S, 'rebel-sent', { n });
+      } else {
+        addLog(S, 'rebel-short', { n: S.local.rebelDue, set: n });
+      }
+    }
+
+    const tf = R(S.home.civ * FORT.taxFlee[S.home.tax]);
+    if (tf > 0) {
+      S.home.civ = Math.max(0, S.home.civ - tf);
+      S.home.hands = Math.max(0, S.home.hands - R(tf * 0.45));
+      S.stats.fled += tf;
+      rep.taxFled = tf;
+      addLog(S, 'tax-fled', { n: tf });
+    }
+
+    if (S.local.sentQuota > S.local.quotaDue * 0.5 && S.local.sentR > S.local.rebelDue * 0.5) {
+      S.factions.yuan.affinity = Math.min(S.factions.yuan.affinity, FORT.bothCap);
+      S.local.rebelAffinity = Math.min(S.local.rebelAffinity, FORT.bothCap);
+      S.stats.usedTwoBooks = true;
+    }
+  }
+
+  rep.after = { store: R(S.home.store), house: R(S.home.house), civ: people(S) };
+}
+
+// ขั้นที่ 13 (หลังศึก): ใจคนฟื้น หนีเมื่อใจพัง และตรวจเกณฑ์ขั้นป้อม — เฉพาะปี 2 ขึ้นไป (ข้ามในปี 1 ตาม PLAN.md)
+export function resolvePostBattleMoodAndFort(S, rep) {
+  if (S.year < 1352) return;
+
+  if (rep.short < 1 && S.home.heart < FORT.moodTop) {
+    S.home.heart = Math.min(
+      FORT.moodTop,
+      S.home.heart + FORT.mood * (S.home.tax >= 3 ? FORT.moodHeavy : 1),
+    );
+  }
+  if (S.home.heart < FORT.lowHeartFleeThreshold) {
+    const f = R(S.home.civ * FORT.lowHeartFleeRate);
+    if (f > 0) {
+      S.home.civ = Math.max(0, S.home.civ - f);
+      S.home.hands = Math.max(0, S.home.hands - R(f * 0.45));
+      S.stats.fled += f;
+      rep.fled += f;
+    }
+  }
+
+  if (S.tier < 2 && isFortQualified(S)) {
+    S.tier = 2;
+    S.home.fortReachedAt = S.done + 1;
+    rep.reachedFort = true;
+    addLog(S, 'fort');
+  }
+
+  rep.after = { store: R(S.home.store), house: R(S.home.house), civ: people(S) };
 }
