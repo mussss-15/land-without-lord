@@ -665,6 +665,34 @@ button:focus-visible, input:focus-visible {
 .warn { color: #8f1d16; font-weight: 700; }
 .ok { color: #1f5f40; font-weight: 700; }
 
+.help-box {
+  background: var(--paper2);
+  border: 2px solid #8a6c43;
+  padding: 6px 10px;
+  margin: 6px 0 10px;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.help-box summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: #5d3d1e;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.help-box ul {
+  margin: 6px 0 2px;
+  padding-left: 18px;
+}
+
+.help-box li {
+  margin-bottom: 4px;
+}
+
 .kv, .kv2, .wl, .ck {
   list-style: none;
   margin: 0 0 8px;

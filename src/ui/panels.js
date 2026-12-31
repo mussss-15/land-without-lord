@@ -11,6 +11,8 @@ const UNITS = { rice: 'สือ', wood: 'ท่อน', iron: 'ชั่ง' };
 export function renderCalendarHtml(S, opts = {}) {
   const c = E.calendar(S, opts);
   const runMonth = E.runOut(c);
+  const thinHit = c.out.find(x => x.thin > 0.02);
+  const storeRunMonth = thinHit ? ((thinHit.m - 1) % 12) + 1 : 0;
   const civWant = (S.home.civ + (opts.civ || 0)) * E.C.eat;
   const menStoreOk = S.home.men * E.C.soldierEat * 6;
   const row = (label, clsFn, badFn) =>
@@ -24,7 +26,12 @@ export function renderCalendarHtml(S, opts = {}) {
       ${row('ชาวบ้าน', x => (x.house > civWant * 3 ? 'full' : 'low'), x => x.short > 0.02)}
       ${row('ยุ้งหลวง', x => (x.store > menStoreOk ? 'full' : 'low'), x => x.thin > 0.02)}
     </div>
-    <p class="${runMonth ? 'warn' : 'ok'}">${runMonth ? `ข้าวชาวบ้านจะหมดเดือน ${runMonth}` : 'ข้าวชาวบ้านพอกินครบ 12 เดือน'}</p>
+    <p class="${runMonth ? 'warn' : 'ok'}" style="margin-bottom:4px">${runMonth ? `ข้าวชาวบ้านจะหมดเดือน ${runMonth} (แจกจากยุ้งหลวงช่วยได้)` : 'ข้าวชาวบ้านพอกินครบ 12 เดือน'}</p>
+    ${
+      storeRunMonth
+        ? `<p class="warn">ข้าวยุ้งหลวงจะหมดเดือน ${storeRunMonth} (ทหารที่ขาดข้าวจะวางหอกกลับทำนา) — จัดคนหาบขนแล้วซื้อข้าวที่ตลาดเข้ายุ้งหลวงได้</p>`
+        : ''
+    }
   `;
 }
 
@@ -122,8 +129,17 @@ function renderEcoTab(app) {
   return `
     <h2>เศรษฐกิจ</h2>
     <div data-live="cal"></div>
+    <details class="help-box">
+      <summary>คู่มือย่อ: ระบบข้าว แรงงาน และวิธีเลี้ยงทหาร</summary>
+      <ul>
+        <li><b>ข้าว 2 กอง:</b> <b>ข้าวชาวบ้าน</b> เลี้ยงราษฎร (0.25 สือ/คน/เดือน) · <b>ข้าวยุ้งหลวง</b> (ตัวเลขแถบบน) เลี้ยงทหารประจำ (0.375 สือ/คน/เดือน) ใช้ส่งส่วย และใช้แจกชาวบ้าน</li>
+        <li><b>เก็บเกี่ยวปีละครั้ง (เดือน 8 ฤดูใบไม้ร่วง):</b> กอง <b>ทำนา</b> คือจัด<i>แรงงานชาวบ้าน</i> (ไม่ใช่ทหาร) หว่านใบไม้ผลิ → ดูแลหน้าร้อน → เกี่ยวเดือน 8 ข้าวส่วนใหญ่เข้าชาวบ้าน ส่วน <b>ภาษีนา</b> จึงจะเข้ายุ้งหลวง (ฤดูอื่นยุ้งหลวงติดลบเป็นปกติเพราะทหารกินทุกเดือน)</li>
+        <li><b>ถ้ายุ้งหลวงใกล้หมดก่อนเดือน 8:</b> เลื่อนแรงงาน <b>หาบขน</b> ขึ้นก่อน แล้วกด <b>ซื้อข้าวที่ตลาดอำเภอ</b> ข้าวจะเข้ายุ้งหลวงทันที! หาเงินเพิ่มได้จากกอง <b>ช่าง</b></li>
+        <li><b>ไม้ &amp; เหล็ก:</b> <b>ป่าไม้</b> ตัดไม้ไว้สร้างอาคารและเป็น <b>ฟืนหน้าหนาว</b> (คนละ 2 ท่อนในฤดูหนาว) · <b>เหล็ก</b> ให้กองช่างตีอาวุธเมื่อสร้างเตาตีเหล็กแล้ว</li>
+      </ul>
+    </details>
 
-    <h3 id="sec-jobs">แรงงาน ${N(S.home.hands)} คน <span data-live="idle"></span></h3>
+    <h3 id="sec-jobs">แรงงานชาวบ้าน ${N(S.home.hands)} คน <span data-live="idle"></span></h3>
     ${Object.entries(E.JOBS)
       .map(([jobKey, jobLabel]) =>
         sliderHtml(
@@ -136,7 +152,7 @@ function renderEcoTab(app) {
       )
       .join('')}
 
-    <h3 id="sec-tax">ภาษีนา (เก็บตอนเกี่ยวข้าว)</h3>
+    <h3 id="sec-tax">ภาษีนา (เข้ายุ้งหลวงตอนเกี่ยวข้าวเดือน 8)</h3>
     <div class="seg">
       ${E.C.taxNames
         .map(
@@ -147,12 +163,12 @@ function renderEcoTab(app) {
     </div>
     ${S.year >= 1352 && E.FORT.taxFlee[S.home.tax] > 0 ? `<p class="warn">ภาษีขั้นนี้จะมีชาวบ้านหนีราว ${N(S.home.civ * E.FORT.taxFlee[S.home.tax])} คนหลังเกี่ยวข้าว</p>` : ''}
 
-    <h3 id="sec-relief">แจกข้าวจากยุ้งหลวง</h3>
+    <h3 id="sec-relief">แจกข้าวจากยุ้งหลวงให้ชาวบ้าน</h3>
     ${sliderHtml('sl-relief', maxStore, app.draft.relief, 'จำนวนที่จะแจก', 'relief')}
     <button type="button" class="g-btn full-btn" id="btn-do-relief"${maxStore < 1 ? ' disabled' : disOrder}>${oneOrderLabel('แจกข้าวชาวบ้าน')}</button>
 
     <h3 id="sec-trade">ตลาดอำเภอ</h3>
-    <p>ราคาซื้อข้าวฤดูนี้สือละ ${riceBuyPrice.toFixed(2)} ตำลึง${priceNote} ต้องจัดคนหาบขนก่อนจึงค้าได้</p>
+    <p>ราคาซื้อข้าวฤดูนี้สือละ ${riceBuyPrice.toFixed(2)} ตำลึง${priceNote} · <b>ข้าวที่ซื้อจะเข้ายุ้งหลวงทันที</b> (ใช้เลี้ยงทหารหรือแจกชาวบ้านได้) ต้องจัดคนหาบขนก่อนจึงค้าได้</p>
     <div class="seg">
       ${[
         ['rice', 0, 'ซื้อข้าว'],
@@ -167,7 +183,7 @@ function renderEcoTab(app) {
         .join('')}
     </div>
     ${sliderHtml('sl-amt', maxTrade, app.draft.amt, 'จำนวนซื้อขาย', 'trade')}
-    ${maxTrade < 1 ? '<p class="warn">เพิ่มคนหาบขน หรือตรวจเงิน/ของในคลังก่อน</p>' : ''}
+    ${maxTrade < 1 ? '<p class="warn">เลื่อนแถบ "หาบขน" ด้านบนขึ้นก่อน หรือตรวจเงิน/ของในคลัง</p>' : ''}
     <button type="button" class="g-btn full-btn" id="btn-do-trade"${maxTrade < 1 ? ' disabled' : disOrder}>${oneOrderLabel('ส่งคนไปตลาด')}</button>
   `;
 }
@@ -184,6 +200,14 @@ function renderDevTab(app) {
   return `
     <h2>พัฒนา${S.tier >= 2 ? 'ป้อม' : 'หมู่บ้าน'}</h2>
     <p>จ่ายไม้และเหล็กตอนสั่ง ใช้คนก่อสร้างจนเสร็จ ถ้าคนไม่พอจะยกไปทำต่อฤดูหน้า</p>
+    <details class="help-box" style="margin-bottom:8px">
+      <summary>คู่มือย่อ: การก่อสร้าง ฟืนหน้าหนาว และยุ้งฉาง</summary>
+      <ul>
+        <li><b>การสร้าง:</b> หักไม้และเหล็กทันทีเมื่อกดสั่ง (ยกเลิกในฤดูเดียวกันได้คืนครบ) และต้องจัดแรงงานแถบ <b>คนก่อสร้าง</b> มาช่วยลงแรง งานจะเดินตามจำนวนคนก่อสร้างที่ตั้งไว้</li>
+        <li><b>ไม้และฟืน:</b> หาไม้ได้จากกอง <b>ตัดไม้</b> (หรือซื้อที่ตลาด) · <b>ฤดูหนาว</b>ต้องใช้ฟืนให้ความอบอุ่น ควรเก็บไม้สำรองไว้ก่อนถึงฤดูหนาว</li>
+        <li><b>ยุ้งฉาง:</b> เก็บข้าวยุ้งหลวงได้ตามความจุ หากเก็บเกินตอนเกี่ยวข้าวเดือน 8 ส่วนที่ล้นจะเสียหายครึ่งหนึ่ง</li>
+      </ul>
+    </details>
     ${sliderHtml(
       'j-build',
       S.home.hands,
@@ -547,8 +571,16 @@ function renderArmyTab(app) {
 
     <h3 id="sec-rec">เรียกอาสาเพิ่ม</h3>
     ${sliderHtml('sl-rec', maxRec, app.draft.rec, 'จำนวนอาสา', 'rec')}
-    <p>อาสาที่เรียกมาจะออกจากแรงงานทำนา และกินข้าวหลวงมากกว่าชาวบ้านครึ่งเท่า</p>
+    <p>ดึงชาวบ้านออกจากแรงงานทำนามาเป็นทหาร · ทหารกินข้าวจาก <b>ยุ้งหลวง</b> เดือนละ 0.375 สือ/คน (มากกว่าชาวบ้านครึ่งเท่า)</p>
     <button type="button" class="g-btn full-btn" id="btn-do-rec"${maxRec < 1 ? ' disabled' : disOrder}>${oneOrderLabel('เรียกอาสา')}</button>
+
+    <details class="help-box" style="margin-top:8px">
+      <summary>คู่มือย่อ: อาวุธ การฝึก และค่าเลี้ยงทัพ</summary>
+      <ul>
+        <li><b>อาวุธ:</b> สร้าง <b>เตาตีเหล็ก</b> แล้วจัดคนกอง <b>ช่าง</b> (ใช้เหล็ก 3 ชั่ง/ชุด) เมื่ออาวุธครบอย่างน้อย 60% ของทหาร กองหน้าจะเลื่อนขั้นจากคราดเป็นหอกไผ่ (และเป็นพลหอกเมื่อมี <b>โรงทหาร</b>)</li>
+        <li><b>เสบียงและค่าจ้าง:</b> ทหารกินข้าวยุ้งหลวงทุกเดือน หากยุ้งหลวงหมดทหารจะวางหอกกลับทำนา · ตั้งแต่ปี 2 ทหารที่เกิน 60 คนมีค่าจ้างฤดูละ 0.25 ตำลึง/คน</li>
+      </ul>
+    </details>
 
     ${
       S.year >= 1352
@@ -585,6 +617,14 @@ function renderPolTab(app) {
 
   return `
     <h2>การเมือง</h2>
+    <details class="help-box" style="margin-bottom:8px">
+      <summary>คู่มือย่อ: ใจคน ส่วย และการเลื่อนขั้น</summary>
+      <ul>
+        <li><b>ความรู้สึกแสดงเป็นคำ:</b> เกมนี้ไม่แสดงคะแนนความรักหรือความภักดีเป็นตัวเลข ให้สังเกตจากถ้อยคำและพฤติกรรมแทน</li>
+        <li><b>ส่วยและหมายเกณฑ์:</b> หมายเกณฑ์คนขุดแม่น้ำตัดสินสิ้นฤดูใบไม้ผลิ · ส่วยข้าวหลวงตัดสินสิ้นฤดูใบไม้ร่วง (หักจาก <b>ยุ้งหลวง</b>) สามารถเลือกส่งมากหรือน้อยได้ตามกำลังของเมือง</li>
+        <li><b>ฎีกาและขั้นป้อม:</b> ตรวจเงื่อนไขแต่ละข้อด้านล่าง เมื่อครบทุกข้อจึงจะยื่นขอหรือเลื่อนขั้นได้</li>
+      </ul>
+    </details>
     <ul class="kv">
       <li>ใจชาวบ้าน <b>${E.word('heart', S.home.heart)}</b></li>
       <li>ราชสำนักหยวน <b>${E.word('court', S.factions.yuan.affinity)}</b></li>
@@ -734,9 +774,12 @@ export function attachPanels(app) {
     setLive('cal', renderCalendarHtml(S));
     const idl = E.idle(S);
     setLive('idle', idl ? `ว่าง ${N(idl)} คน` : 'จัดครบทุกคน');
+    const farmPhase = ['หว่านนา (เกี่ยวเดือน 8)', 'ดูแลนา (เกี่ยวเดือน 8)', 'เกี่ยวข้าวเดือน 8!'][S.q];
     setLive(
       'job-farm',
-      S.q === 3 ? 'หน้าหนาวไม่มีงานนา' : `ต้องใช้ ${N(E.need(S))} คน · คาดได้ข้าว ${N(E.crop(S))} สือ`,
+      S.q === 3
+        ? 'หน้าหนาวไม่มีงานนา (ย้ายแรงงานไปป่าไม้/ก่อสร้าง/ช่างได้)'
+        : `${farmPhase} · ต้องใช้ ${N(E.need(S))} คน · คาดได้ข้าว ${N(E.crop(S))} สือ`,
     );
     setLive('job-forest', `ได้ไม้ ${N(S.home.jobs.forest * E.C.log)} ท่อน`);
     const out = E.output(S);

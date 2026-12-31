@@ -21,7 +21,10 @@ async function boot() {
     attachTutorial(app);
     attachSettings(app);
     globalThis.__LWL_APP__ = app;
-    app.render();
+    const resumed = await app.bootResume();
+    if (!resumed) {
+      app.render();
+    }
   } catch (err) {
     console.error('Boot failed:', err);
     root.innerHTML = `<div class="boot-screen"><p>โหลดเกมไม่สำเร็จ กรุณาเปิดผ่านเว็บเซิร์ฟเวอร์</p></div>`;

@@ -225,6 +225,7 @@ export function attachSettings(app) {
     }
     if (btn?.id === 'btn-back-title') {
       if (a.S) a.save();
+      a.setSessionActive?.(false);
       a.settingsOpen = false;
       a.mobilePanelOpen = false;
       a.hooks.unmountWar?.();

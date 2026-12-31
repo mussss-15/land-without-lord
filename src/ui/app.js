@@ -53,6 +53,88 @@ export function createApp(rootEl, bundle) {
     },
   };
 
+  const SESSION_ACTIVE_KEY = 'lwl-session-active-v1';
+  const IDB_NAME = 'lwl-save-db';
+  const IDB_STORE = 'saves';
+  let saveTimer = null;
+  let newGameConfirmPending = false;
+
+  function idbPut(key, value) {
+    try {
+      if (!globalThis.indexedDB) return;
+      const req = globalThis.indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+          req.result.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => {
+        try {
+          const db = req.result;
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).put(value, key);
+          tx.oncomplete = () => db.close();
+        } catch {
+          // ignore
+        }
+      };
+    } catch {
+      // ignore
+    }
+  }
+
+  function idbGet(key) {
+    return new Promise(resolve => {
+      try {
+        if (!globalThis.indexedDB) return resolve(null);
+        const req = globalThis.indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+            req.result.createObjectStore(IDB_STORE);
+          }
+        };
+        req.onerror = () => resolve(null);
+        req.onsuccess = () => {
+          try {
+            const db = req.result;
+            const tx = db.transaction(IDB_STORE, 'readonly');
+            const getReq = tx.objectStore(IDB_STORE).get(key);
+            getReq.onsuccess = () => {
+              const val = getReq.result ?? null;
+              db.close();
+              resolve(val);
+            };
+            getReq.onerror = () => {
+              db.close();
+              resolve(null);
+            };
+          } catch {
+            resolve(null);
+          }
+        };
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  function setSessionActive(active) {
+    try {
+      localStorage.setItem(SESSION_ACTIVE_KEY, active ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    idbPut(SESSION_ACTIVE_KEY, active ? '1' : '0');
+  }
+
+  function isSessionActive() {
+    try {
+      return localStorage.getItem(SESSION_ACTIVE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
   function isDesktop() {
     return globalThis.matchMedia?.('(min-width: 861px)').matches;
   }
@@ -67,13 +149,22 @@ export function createApp(rootEl, bundle) {
 
   function save() {
     if (!app.S) return;
+    clearTimeout(saveTimer);
+    saveTimer = null;
     try {
       const json = E.serializeSave(app.S);
       localStorage.setItem(E.SAVE_KEY, json);
+      idbPut(E.SAVE_KEY, json);
       app.lastSavedAt = Date.now();
     } catch (err) {
       console.error('Save failed:', err);
     }
+  }
+
+  function scheduleSave() {
+    if (!app.S) return;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(save, 220);
   }
 
   function readSaved() {
@@ -83,6 +174,26 @@ export function createApp(rootEl, bundle) {
       return E.parseSave(raw);
     } catch {
       return { ok: false, error: 'corrupt-json', state: null };
+    }
+  }
+
+  async function restoreFromBackupIfNeeded() {
+    if (localStorage.getItem(E.SAVE_KEY)) return;
+    const backup = await idbGet(E.SAVE_KEY);
+    if (typeof backup === 'string' && backup.length > 0) {
+      try {
+        localStorage.setItem(E.SAVE_KEY, backup);
+      } catch {
+        // ignore
+      }
+      const active = await idbGet(SESSION_ACTIVE_KEY);
+      if (active === '1') {
+        try {
+          localStorage.setItem(SESSION_ACTIVE_KEY, '1');
+        } catch {
+          // ignore
+        }
+      }
     }
   }
 
@@ -96,7 +207,7 @@ export function createApp(rootEl, bundle) {
     }
     el.textContent = msg;
     clearTimeout(app.toastTimer);
-    app.toastTimer = setTimeout(() => el.remove(), 2200);
+    app.toastTimer = setTimeout(() => el.remove(), 2600);
   }
 
   function updateLive() {
@@ -104,6 +215,7 @@ export function createApp(rootEl, bundle) {
     const hud = rootEl.querySelector('[data-live="hud"]');
     if (hud) hud.innerHTML = renderHudBar(app.S);
     if (app.hooks.updateLive) app.hooks.updateLive(app);
+    scheduleSave();
   }
 
   function renderTabsHtml() {
@@ -189,7 +301,7 @@ export function createApp(rootEl, bundle) {
           </div>
           <div class="title-actions">
             ${hasValidSave ? `<button type="button" class="g-btn gold" id="btn-continue">เล่นต่อ (ฤดู${E.SEASONS[saved.state.q]} ${saved.state.year})</button>` : ''}
-            <button type="button" class="g-btn" id="btn-new">เริ่มปี 1351</button>
+            <button type="button" class="g-btn${newGameConfirmPending ? ' danger' : ''}" id="btn-new">${newGameConfirmPending ? 'กดอีกครั้งเพื่อเริ่มใหม่ (ทับเซฟเดิม)' : 'เริ่มปี 1351'}</button>
           </div>
         </div>
         <div id="settings-host">${settingsHtml}</div>
@@ -210,7 +322,8 @@ export function createApp(rootEl, bundle) {
         <div class="g-scroll overlay-inner" style="position:relative;z-index:2;max-width:460px;margin:auto 0 8px">
           <h2><span data-player-name></span> · ใบไม้ผลิ ค.ศ. 1351</h2>
           <p>คุณเป็นนายด่านตกอับ ดูแลคน 620 คน ข้าวชาวบ้านไม่พอถึงวันเกี่ยว และบนเขามีโจรคอยปล้น</p>
-          <p>พาหมู่บ้านให้รอดครบ 3 ปี (12 ฤดู) ขยายกำลังจนตั้งป้อมและผ่านศึกสองทูตในหนาว 1353</p>
+          <p><b>ระบบข้าวพื้นฐาน:</b> ข้าวเก็บเกี่ยวได้ปีละครั้งตอน <b>เดือน 8 (ฤดูใบไม้ร่วง)</b> แบ่งเป็น <b>ข้าวชาวบ้าน</b> (เลี้ยงราษฎร) กับ <b>ข้าวยุ้งหลวง</b> (เลี้ยงทหารและส่งส่วย) หากยุ้งหลวงใกล้หมดก่อนเดือน 8 ให้จัดคน <b>หาบขน</b> แล้วไปซื้อข้าวที่ตลาดอำเภอ</p>
+          <p>เกมบันทึกอัตโนมัติทุกการกระทำ ปิดหน้าต่างแล้วเปิดกลับมาเล่นต่อได้ทันที</p>
           <button type="button" class="g-btn full-btn" id="btn-enter-city">เข้าหมู่บ้าน</button>
         </div>
       </div>
@@ -292,7 +405,18 @@ export function createApp(rootEl, bundle) {
     else renderGame(keepScroll);
   }
 
-  function startNewGame() {
+  function startNewGame(force = false) {
+    if (!force && app.screen === 'title') {
+      const existing = readSaved();
+      if (existing && existing.ok && existing.state && !newGameConfirmPending) {
+        newGameConfirmPending = true;
+        playSfx('click');
+        render();
+        toast('มีเซฟเดิมอยู่ กด "เริ่มใหม่" อีกครั้งเพื่อยืนยัน หรือกด "เล่นต่อ"');
+        return;
+      }
+    }
+    newGameConfirmPending = false;
     unlockAudio();
     playSfx('drumroll');
     const seed = 1 + Math.floor(Math.random() * 9999);
@@ -306,24 +430,55 @@ export function createApp(rootEl, bundle) {
     app.tab = 'eco';
     app.mobilePanelOpen = false;
     app.screen = 'intro';
+    setSessionActive(true);
     save();
     render();
   }
 
-  function continueSavedGame() {
-    unlockAudio();
+  function continueSavedGame(silent = false) {
+    if (!silent) unlockAudio();
     const res = readSaved();
     if (!res || !res.ok || !res.state) {
-      toast('ไม่พบเซฟที่พร้อมเล่นต่อ');
-      return;
+      if (!silent) toast('ไม่พบเซฟที่พร้อมเล่นต่อ');
+      return false;
     }
-    playSfx('page');
+    newGameConfirmPending = false;
+    if (!silent) playSfx('page');
     app.S = res.state;
     app.tab = 'eco';
     app.mobilePanelOpen = false;
     app.screen = 'game';
+    setSessionActive(true);
     render();
+    return true;
   }
+
+  // เปิดเกมกลับมาให้กู้คืนเซฟอัตโนมัติทันที หากผู้เล่นปิดหน้าต่างระหว่างเล่นโดยไม่ได้กดออกล็อบบี้
+  async function bootResume() {
+    await restoreFromBackupIfNeeded();
+    if (!isSessionActive()) return false;
+    const res = readSaved();
+    if (res && res.ok && res.state && !res.state.stats?.over && res.state.done < E.FORT.act1Seasons) {
+      const ok = continueSavedGame(true);
+      if (ok) {
+        toast(`ดำเนินการต่อจากเซฟอัตโนมัติ (ฤดู${E.SEASONS[res.state.q]} ${res.state.year})`);
+      }
+      return ok;
+    }
+    return false;
+  }
+
+  // บันทึกอัตโนมัติทันทีเมื่อผู้เล่นพับจอ สลับแอป หรือปิดหน้าต่าง
+  const flushSave = () => {
+    if (app.S && app.screen !== 'title') {
+      save();
+    }
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) flushSave();
+  });
+  globalThis.addEventListener?.('pagehide', flushSave);
+  globalThis.addEventListener?.('beforeunload', flushSave);
 
   function openTab(tabId, anchorId = '') {
     app.tab = tabId;
@@ -381,6 +536,7 @@ export function createApp(rootEl, bundle) {
     }
 
     if (btn?.dataset.diff) {
+      newGameConfirmPending = false;
       app.draft.difficulty = btn.dataset.diff;
       render();
       return;
@@ -400,6 +556,7 @@ export function createApp(rootEl, bundle) {
       unlockAudio();
       playSfx('page');
       app.screen = 'game';
+      setSessionActive(true);
       render();
       return;
     }
@@ -471,6 +628,8 @@ export function createApp(rootEl, bundle) {
 
   app.save = save;
   app.readSaved = readSaved;
+  app.setSessionActive = setSessionActive;
+  app.bootResume = bootResume;
   app.toast = toast;
   app.playSfx = playSfx;
   app.unlockAudio = unlockAudio;
