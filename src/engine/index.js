@@ -2,6 +2,7 @@
 
 export * from './config.js';
 export * from './rng.js';
+export * from './player.js';
 export * from './state.js';
 export * from './economy.js';
 export * from './villages.js';

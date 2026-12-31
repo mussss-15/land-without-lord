@@ -419,7 +419,7 @@ test('Task 12: full 12-season Fort playthrough with save/reload across every tur
       });
       assert.equal(evNone.scale, 1.6);
       assert.equal(evOne.scale, 1.0);
-      assert.equal(evBoth.scale, 0.6);
+      assert.equal(evBoth.scale, E.FORT.close.bothPaidScale);
 
       // Submit to Yuan cleanly, fight closing battle with mid-battle reload
       E.submitTwoEnvoys(
@@ -446,11 +446,11 @@ test('Task 12: full 12-season Fort playthrough with save/reload across every tur
     if (S.stats.over) break;
   }
 
-  // Assertions for full Act 1 Fort completion
+  // Assertions for full 1351-1353 Milestone completion
   assert.equal(S.done, 12, 'Must complete all 12 seasons');
   assert.equal(S.stats.over, null, 'Player should survive all 12 seasons');
-  assert.deepEqual(eventsSeen, ['red-turban', 'haozhou', 'zhang-rise'], 'All 3 Act 1 events must fire in order');
-  assert.deepEqual(rumorsSeen, ['red-turban', 'haozhou', 'zhang-rise'], 'All 3 Act 1 rumors must appear 1 season prior');
+  assert.deepEqual(eventsSeen, ['red-turban', 'haozhou', 'zhang-rise'], 'All 3 1351-1353 events must fire in order');
+  assert.deepEqual(rumorsSeen, ['red-turban', 'haozhou', 'zhang-rise'], 'All 3 1351-1353 rumors must appear 1 season prior');
   assert.ok(
     S.tier >= 2,
     `Should reach Fort tier 2 (got tier=${S.tier}, checklist=${JSON.stringify(E.fortChecklist(S))})`,
@@ -459,4 +459,41 @@ test('Task 12: full 12-season Fort playthrough with save/reload across every tur
   assert.equal(sawTwoEnvoys, true, 'Two-envoys crisis must trigger at end of Winter 1353 when tier >= 2');
   assert.equal(testedMidBattleReload, true, 'Mid-battle save/reload must run during seasonal battle');
   assert.equal(testedCloseBattleReload, true, 'Mid-battle save/reload must run during closing battle');
+
+  // Continue seamlessly into 1354+ Sandbox!
+  const ageAt1353 = S.player.age;
+  E.continueIntoSandbox(S, { eventsData: bundle.events });
+  assert.equal(S.sandbox.continued, true);
+  assert.equal(S.year, 1354);
+  assert.equal(S.q, 0);
+  assert.equal(S.turnPhase, 'play');
+
+  const sandboxEvents = [];
+  for (let step = 0; step < 8; step++) {
+    if (step > 0) E.startSeason(S, { eventsData: bundle.events });
+    if (S.events.activeModal) {
+      sandboxEvents.push(S.events.activeModal.id);
+      E.acknowledgeEventModal(S);
+    }
+    if (S.crisis?.on === 'refugee') {
+      E.admit(S, Math.min(S.crisis.n, 120));
+    }
+    if (E.canPromoteToCounty(S) && S.home.orders > 0) {
+      assert.equal(E.promoteToCounty(S), '');
+    }
+    E.setJob(S, 'farm', Math.min(E.need(S), S.home.hands));
+    E.beginEndSeason(S, { warEngine, eventsData: bundle.events });
+    if (S.turnPhase === 'end-battles') {
+      fightActiveBattleWithMidReload(false);
+    }
+    assert.equal(S.turnPhase, 'report');
+    assertCleanNumbers(S);
+    E.advanceToNextSeason(S, { eventsData: bundle.events });
+    S = roundTripSave(S);
+    if (S.stats.over) break;
+  }
+
+  assert.ok(S.year >= 1355, `Expected sandbox to advance into 1355+, got ${S.year}`);
+  assert.ok(S.player.age > ageAt1353, 'Player should continue aging in sandbox years');
+  assert.ok(sandboxEvents.length >= 1, `Expected 1354+ historical events to fire, got ${JSON.stringify(sandboxEvents)}`);
 });

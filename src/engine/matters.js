@@ -18,7 +18,7 @@ import {
 import { foeCount } from './battle.js';
 import { activeOfficers } from './officers.js';
 import { seasonIndex } from './state.js';
-import { homeMen, villageName } from './villages.js';
+import { aidCost, homeMen, villageEffectiveGuard, villageName } from './villages.js';
 
 const N = x => R(x).toLocaleString('en');
 
@@ -192,18 +192,18 @@ export function matters(S) {
   }
 
   // หมู่บ้านรอบข้าง: restless (ยึดมาแล้วเฝ้าไม่พอ), unguarded (เข้าร่วมแล้วโล่ง), ask-guard, ask-rice, proud
-  const restlessV = S.local.villages.find(v => v.in && v.bySword > 0 && v.guard < FORT.forceGuard);
+  const restlessV = S.local.villages.find(v => v.in && v.bySword > 0 && villageEffectiveGuard(S, v) < FORT.forceGuard);
   if (restlessV) {
     add(
       'restless',
       1,
-      { village: villageName(restlessV.id), n: restlessV.guard, need: FORT.forceGuard },
+      { village: villageName(restlessV.id), n: villageEffectiveGuard(S, restlessV), need: FORT.forceGuard },
       ['villages'],
       { villageId: restlessV.id },
     );
   }
 
-  const unguardedV = S.local.villages.find(v => v.in && v.guard < 1 && !v.bySword);
+  const unguardedV = S.local.villages.find(v => v.in && villageEffectiveGuard(S, v) < 1 && !v.bySword);
   if (unguardedV) {
     add('unguarded', S.q === 2 ? 1 : 0, { village: villageName(unguardedV.id) }, ['villages'], {
       villageId: unguardedV.id,
@@ -216,7 +216,7 @@ export function matters(S) {
   }
 
   const askRiceV = S.local.villages.find(v => !v.in && !v.proud && v.trust < FORT.join);
-  if (askRiceV && S.home.store >= FORT.aid) {
+  if (askRiceV && S.home.store >= aidCost(S)) {
     add('ask-rice', 0, { village: villageName(askRiceV.id) }, ['villages'], { villageId: askRiceV.id });
   }
 

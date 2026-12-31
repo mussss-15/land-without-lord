@@ -1,43 +1,42 @@
-// คำแนะนำเบื้องต้นจังหวะแรก (ข้อ 12): ใช้ UI.tutorial() และ game-kit/ui/hand.svg
-// ไม่บังคับอ่าน ไม่ใช่คำถาม ก ข ค ปิดรายหัวข้อหรือปิดถาวรได้ทันที และเก็บสถานะลง Save Schema v2
+// คำแนะนำสั้นๆ ในโทนผู้ช่วยประจำด่าน (เก็บ 6 คีย์ตรง catalog.json เพื่อใช้ภาพ UI.tutorial() ได้ครบ)
 
 import * as E from '../engine/index.js';
 
 export const TUTORIAL_TIPS = Object.freeze({
   city: {
-    title: 'ภาพรวมเมือง ทรัพยากร และเซฟอัตโนมัติ',
-    text: 'แถบบนคือ ข้าวยุ้งหลวง · เงิน · ไม้ · เหล็ก พร้อมตัวเลข +/- คาดการณ์สิ้นฤดู · แตะหมุดบนเมืองหรือแท็บ 5 งานด้านล่างเพื่อแก้ต้นเหตุ · เกมบันทึกอัตโนมัติทุกการกระทำ ปิดหน้าต่างแล้วกลับมาเล่นต่อได้ทันที',
+    title: 'ตรวจด่านก่อนออกคำสั่ง',
+    text: 'แตะหมุดบนภาพเมืองเพื่อฟังรายงานปัญหา แตะรูปของท่านมุมซ้ายบนเพื่อดูยศและประวัติส่วนตัว',
   },
   season: {
-    title: 'ระบบข้าว แรงงาน และตลาด',
-    text: 'ข้าวเก็บเกี่ยวเข้าคลังทุกฤดูเพาะปลูก (ใบไม้ผลิ / ร้อน / ใบไม้ร่วง) ส่วนฤดูหนาวทำนาไม่ได้ ต้องตุนข้าวและฟืนไว้ล่วงหน้า · ทำนาคือแรงงานชาวบ้าน ข้าวส่วนใหญ่เข้าชาวบ้าน ส่วนภาษีนาเข้ายุ้งหลวงเลี้ยงทหาร · ในแท็บเศรษฐกิจแยกหมวด แรงงาน / คลังข้าว / ตลาด — จัดคนหาบขนแล้วซื้อข้าวเข้ายุ้งหลวง หรือขายไม้/เหล็กแลกเงินได้',
+    title: 'ข้าวสองกองและฤดูหนาว',
+    text: 'เก็บเกี่ยวได้สามฤดู ใบไม้ร่วงได้ข้าวมากสุด ส่วนฤดูหนาวทำนาไม่ได้ต้องตุนข้าวและฟืนให้พอ',
   },
   orders: {
-    title: 'ศึกสามแนว: 3 คำสั่งข่มกันเป็นวง',
-    text: 'บุกชนะยิง · ยิงชนะตั้งรับ · ตั้งรับชนะบุก · หากส่งคนสืบหรือสร้างหอสังเกตการณ์ จะเห็นแนวโน้มคำสั่งศัตรูแต่ละแนวล่วงหน้าก่อนลั่นกลอง',
+    title: 'อ่านทางศัตรูก่อนลั่นกลอง',
+    text: 'บุกชนะยิง · ยิงชนะตั้งรับ · ตั้งรับชนะบุก หากมีหอสังเกตการณ์จะเห็นแผนศัตรูแต่ละแนว',
   },
   lanes: {
-    title: 'จัดกำลัง 3 แนว 2 ช่วง (เซฟทุกยก)',
-    text: 'กด +/− ย้ายคนระหว่างแนวซ้าย กลาง ขวาได้ก่อนเริ่มรบ · หลังปะทะ 2 ยก เลือกคำสั่งช่วงสองได้ (ขยี้ / คุมแนว / ล่อเข้ากลาง / ถอยทัพเพื่อรักษาคน) เกมเซฟให้อัตโนมัติหลังจบทุกยก',
+    title: 'จัดกำลังสามแนว',
+    text: 'ย้ายกำลังระหว่างซ้าย กลาง ขวาได้ก่อนเปิดศึก หลังปะทะสองยกจึงสั่งปิดเกมหรือถอยรักษาคน',
   },
   map: {
-    title: 'การทูตและแผนที่ห้าหมู่บ้าน',
-    text: 'ปีที่ 2 ปลดล็อกแท็บ การทูต ในหน้าทัพ แตะจุดหมู่บ้านบนแผนที่หรือเลือกในหน้าการทูตเพื่อส่งทหารคุ้มครองหรือแจกข้าว ครบ 3 แต้มจะเข้าร่วมเอง · หมู่บ้านที่เข้าร่วมแล้วแบ่งทหารไปเฝ้าได้ฟรี อย่าปล่อยโล่งเพราะโจรจะเล็งก่อน',
+    title: 'ห้าหมู่บ้านรอบลุ่มน้ำ',
+    text: 'ส่งทหารคุ้มครองหรือแจกข้าวเพื่อซื้อใจให้เข้าร่วม อย่าปล่อยหมู่บ้านที่อยู่กับเราโล่งไร้คนเฝ้า',
   },
   loyal: {
-    title: 'นายทัพและบัญชีใจ (ไม่มีเลขแต้ม)',
-    text: 'นายทัพจำเหตุการณ์จริง เช่น ชนะศึกแล้วได้รางวัล ข้าวทัพขาด ถูกย้ายที่ หรือถูกลดทหาร · ดูความต้องการ คำพูด และเรื่องในใจ 3 ข้อล่าสุด แล้วให้รางวัลให้ตรงใจ',
+    title: 'คุมใจนายทัพใต้บังคับบัญชา',
+    text: 'นายทัพจำทุกคำสั่งที่ท่านให้ ฟังถ้อยคำและเรื่องในใจของเขาแล้วให้บำเหน็จให้ตรงนิสัย',
   },
 });
 
 export function pickTutorialKey(app) {
   const S = app.S;
   if (!S || !S.tutorial?.enabled) return null;
-  if (S.stats?.over || S.done >= E.FORT.act1Seasons) return null;
+  if (S.stats?.over || (S.done >= E.FORT.act1Seasons && !S.sandbox?.continued)) return null;
 
   const seen = new Set(S.tutorial.seen || []);
 
-  // จอศึกสามแนว: แสดงคำแนะนำเฉพาะตอนจัดทัพ (ph === 0) เพื่อไม่บังช่วงปะทะหรือสรุปผล
+  // จอศึกสามแนว: แสดงคำแนะนำเฉพาะตอนจัดทัพ (ph === 0)
   if (S.activeBattle) {
     if (S.activeBattle.ph !== 0) return null;
     if (!seen.has('orders')) return 'orders';
@@ -47,16 +46,17 @@ export function pickTutorialKey(app) {
 
   // ไม่ซ้อนทับหน้าอีเวนท์ใหญ่ วิกฤต หรือม้วนสรุปสิ้นฤดู
   if (S.events?.activeModal || S.crisis || S.turnPhase === 'report') return null;
+  if (app.tab === 'profile' || app.tab === 'end-confirm') return null;
 
-  // แท็บทัพปี 2+: สอนแผนที่ห้าหมู่บ้าน และนายทัพคนแรกเมื่อมาแล้ว
+  // แท็บทัพปี 2+: แผนที่ห้าหมู่บ้าน และนายทัพเมื่อมาร่วมทัพแล้ว
   if (app.tab === 'army') {
     if (S.officers?.list?.length > 0 && !seen.has('loyal')) return 'loyal';
     if (S.year >= 1352 && !seen.has('map')) return 'map';
+    return null;
   }
 
-  // แท็บเศรษฐกิจหรือเริ่มปี 1
-  if (!seen.has('city')) return 'city';
-  if ((app.tab === 'eco' || app.mobilePanelOpen) && !seen.has('season')) return 'season';
+  if (!app.mobilePanelOpen && !seen.has('city')) return 'city';
+  if (app.tab === 'eco' && !seen.has('season')) return 'season';
   return null;
 }
 
@@ -70,7 +70,7 @@ export function attachTutorial(app) {
     const inWar = Boolean(a.S?.activeBattle);
 
     return `
-      <aside class="tut-card${inWar ? ' in-war' : ''}" id="tut-card" data-tut-key="${key}" aria-label="คำแนะนำเบื้องต้น">
+      <aside class="tut-card${inWar ? ' in-war' : ''}" id="tut-card" data-tut-key="${key}" aria-label="คำแนะนำ">
         <div class="tut-top">
           <div class="tut-img" aria-hidden="true">${svg}</div>
           <div class="tut-body">
@@ -79,8 +79,8 @@ export function attachTutorial(app) {
           </div>
         </div>
         <div class="tut-actions">
-          <button type="button" class="g-btn paper" id="btn-tut-off">ปิดคำแนะนำทั้งหมด</button>
-          <button type="button" class="g-btn gold" id="btn-tut-ok" data-tut-dismiss="${key}">เข้าใจแล้ว</button>
+          <button type="button" class="g-btn paper" id="btn-tut-off">ปิดคำแนะนำ</button>
+          <button type="button" class="g-btn gold" id="btn-tut-ok" data-tut-dismiss="${key}">รับทราบ</button>
         </div>
       </aside>
     `;
@@ -116,7 +116,7 @@ export function attachTutorial(app) {
       a.playSfx('click');
       a.save();
       refreshHost(a);
-      a.toast('ปิดคำแนะนำทั้งหมดแล้ว');
+      a.toast('ปิดคำแนะนำแล้ว');
       return true;
     }
 

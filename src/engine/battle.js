@@ -2,6 +2,7 @@
 
 import { C, FACTION_NAMES, FORT, ROLE_BASE_STATS, SEASON_KEYS } from './config.js';
 import { addLog, cut, payOrder, people, R, trimJobs } from './economy.js';
+import { addPlayerXp, maybeGainBattleScar, recordMilestone } from './player.js';
 import { mulberry32, r01 } from './rng.js';
 import {
   absorbVillage,
@@ -10,6 +11,7 @@ import {
   getVillage,
   homeMen,
   recallAllVillageGuards,
+  villageEffectiveGuard,
   villageName,
 } from './villages.js';
 
@@ -52,16 +54,24 @@ export function foeCount(S) {
   return (S.local.campGone ? 0 : S.local.camp) + (S.local.foes > 5 ? S.local.foes : 0);
 }
 
-// โบนัสแม่ทัพเข้า War.Engine: เปิดเฉพาะเมื่อ tier >= 2 เท่านั้น (ข้อตกลงที่ 4 ใน PLAN.md)
+// โบนัสแม่ทัพเข้า War.Engine: เปิดเมื่อ tier >= 2 (รองรับนายทัพที่ประจำฐาน หรือประจำหมู่บ้านที่กำลังโดนบุก)
 export function getActiveGeneralBonus(S, opts = {}) {
   if (opts.disableGen) return null;
   if (S.tier < 2) return null;
   const list = S.officers?.list || [];
+  const loc = opts.targetVillageId || 'home';
   const candidates = list.filter(
-    o => o.status === 'active' && o.location === 'home' && o.id !== opts.excludeOfficerId,
+    o =>
+      o.status === 'active' &&
+      (o.location === loc || (loc !== 'home' && o.location === 'home')) &&
+      o.id !== opts.excludeOfficerId,
   );
   if (candidates.length === 0) return null;
-  const officer = candidates.find(o => o.specialty === 'combat') || candidates[0];
+  const officer =
+    candidates.find(o => o.location === loc && o.specialty === 'combat') ||
+    candidates.find(o => o.location === loc) ||
+    candidates.find(o => o.specialty === 'combat') ||
+    candidates[0];
   if (globalThis.Faces?.gen) {
     try {
       const gen = globalThis.Faces.gen(officer.role, officer.seed);
@@ -158,10 +168,10 @@ export function createForceVillageBattleSpec(S, id, warEngine = globalThis.War?.
   return { ok: true, error: '', spec };
 }
 
-// สร้างศึกเชิงรับปี 2-3 (โจรใบไม้ร่วง / กองหาเสบียงใบไม้ผลิ) — เล็งหมู่บ้านโล่งก่อน 60%
+// สร้างศึกเชิงรับปี 2+ (โจรใบไม้ร่วง / กองหาเสบียงใบไม้ผลิ) — เล็งหมู่บ้านโล่งก่อน 60%
 function createHitBattleSpec(S, rawN, unitList, k, where, attacker, warEngine) {
   const doneNext = S.done + 1;
-  const open = S.local.villages.filter(v => v.in && v.guard < 1);
+  const open = S.local.villages.filter(v => v.in && villageEffectiveGuard(S, v) < 1);
   const target =
     open.length > 0 && r01(S.seed, doneNext, k) < FORT.openVillageTargetChance
       ? open[Math.floor(r01(S.seed, doneNext, k + 1) * open.length)]
@@ -351,7 +361,7 @@ export function resolveTwoEnvoys(S, offers = {}, warEngine = globalThis.War?.Eng
   const units =
     ev.attacker === 'rebel'
       ? ['militia', 'fork', 'militia', 'hunter']
-      : ['conscript', 'fork', 'conscript', 'hunter'];
+      : ['conscript', 'fork', 'militia', 'hunter'];
   const foeUnits = warEngine.muster(units, ev.foeTotal, S.seed * 5);
 
   const spec = {
@@ -384,6 +394,7 @@ export function startBattleEngine(S, spec, warEngine = globalThis.War?.Engine, o
       : getActiveGeneralBonus(S, {
           disableGen: opts.disableGen,
           excludeOfficerId: spec.where === 'arrest' ? spec.officerId : null,
+          targetVillageId: spec.targetVillageId || null,
         });
 
   const armyUnits = army(S, spec.men);
@@ -442,6 +453,7 @@ export function settleBattle(S, battleSpec, res) {
       ? spec.foeTotal
       : (res.foe || []).reduce((a, x) => a + (x.start ?? x.dead), 0);
 
+  const menBefore = Math.max(1, S.home.men);
   const dead = (res.us || []).reduce((a, x) => a + x.dead, 0);
   const kill = (res.foe || []).reduce((a, x) => a + x.dead, 0);
   S.home.men = Math.max(0, S.home.men - dead);
@@ -449,6 +461,8 @@ export function settleBattle(S, battleSpec, res) {
   S.stats.dead += dead;
   S.stats[res.win ? 'wonN' : 'lostN']++;
   clampVillageGuards(S);
+  if (res.win) addPlayerXp(S, 'war', 1);
+  maybeGainBattleScar(S, dead, menBefore, Boolean(res.win));
 
   const o = {
     where,
@@ -474,8 +488,10 @@ export function settleBattle(S, battleSpec, res) {
       S.home.civ += o.captured;
       if (where === 'camp') {
         S.local.campGone = true;
+        S.local.campCleared = true;
         S.home.silver += C.campLootSilver;
         o.silver = C.campLootSilver;
+        recordMilestone(S, 'นำกำลังขึ้นเขากวาดล้างรังโจรสำเร็จ');
       } else {
         S.local.foes = 0;
       }
@@ -520,7 +536,7 @@ export function settleBattle(S, battleSpec, res) {
     return o;
   }
 
-  // โจรปล้นปี 2-3 หรือกองหาเสบียงของฝ่ายที่โกรธ
+  // โจรปล้นปี 2+ หรือกองหาเสบียงของฝ่ายที่โกรธ
   if (where === 'raid' || where === 'forage') {
     const target = spec.targetVillageId ? getVillage(S, spec.targetVillageId) : null;
     if (res.win) {
@@ -579,7 +595,7 @@ export function settleBattle(S, battleSpec, res) {
     return o;
   }
 
-  // ศึกปิดองก์ 1 (ข้อตกลงที่ 7 ข้อ ง)
+  // ศึกใหญ่ปลายปี 1353 (สองทูต)
   if (where === 'close') {
     const mode = spec.closeMode || 'one';
     const gaveToKey = spec.closeGaveTo || (spec.attacker === 'yuan' ? 'rebel' : 'yuan');
@@ -591,6 +607,7 @@ export function settleBattle(S, battleSpec, res) {
       S.home.heart = cut(S.home.heart + 8, 0, 100);
       S.home.civ += o.captured;
       S.home.hands += o.captured;
+      recordMilestone(S, `ยืนหยัดต้านทัพฝ่าย${o.faction}ไว้ได้ในพายุปี 1353`);
       if (mode === 'both') {
         addLog(S, 'close-won-both', { dead });
       } else if (mode === 'none') {
@@ -599,7 +616,7 @@ export function settleBattle(S, battleSpec, res) {
         addLog(S, 'close-won', { faction: gaveFaction, dead });
       }
     } else {
-      // แพ้ศึกปิดองก์: ไม่จบเกม — เสียครึ่งยุ้ง, เสียหมู่บ้านเข้าร่วมที่คนน้อยที่สุด 1 แห่ง (ถ้ามี), ตั้ง lord
+      // แพ้ศึกปลายปี 1353: ไม่จบเกม — เสียครึ่งยุ้ง, เสียหมู่บ้านเข้าร่วมที่คนน้อยที่สุด 1 แห่ง (ถ้ามี), ตั้ง lord
       S.home.store = R(S.home.store * 0.5);
       const joined = S.local.villages.filter(v => v.in).sort((a, b) => a.pop - b.pop);
       const lostV = joined[0] || null;
@@ -617,6 +634,7 @@ export function settleBattle(S, battleSpec, res) {
         o.lostVillage = villageName(lostV.id);
       }
       S.diplomacy.lord = spec.attacker;
+      recordMilestone(S, `พ่ายศึกปลายปี 1353 ต้องยอมอ่อนน้อมต่อฝ่าย${o.faction}`);
 
       if (mode === 'one') {
         if (lostV) {

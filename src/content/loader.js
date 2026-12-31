@@ -31,28 +31,54 @@ export function buildContentBundle({ village = [], fort = [], events = [], extra
   const fBy = indexByType(fort);
   const eBy = indexByType(extra);
 
-  // รวมข่าวปฏิทินจาก village + fort เรียงตามปีและเดือน
-  const allNews = [...(vBy.news || []), ...(fBy.news || [])].sort(
-    (a, b) => a.y - b.y || a.m - b.m,
+  // ปรับข้อความอีเวนท์ใหญ่ให้ตรงกับผลลัพธ์จริงในระบบ (ไม่สัญญาฟีเจอร์ที่ยังไม่เปิด)
+  const EVENT_CHANGES_OVERRIDE = {
+    'red-turban': [
+      'ราคาซื้อข้าวที่ตลาดอำเภอแพงขึ้น 30% จนถึงปลายปี ค.ศ. 1351',
+      'คลื่นผู้อพยพจะหลั่งไหลมาถึงหน้าหมู่บ้านในฤดูร้อนนี้',
+    ],
+    haozhou: [
+      'ฝ่ายโพกผ้าแดงเริ่มส่งคนมาขอส่วยข้าวปลายใบไม้ร่วง',
+      'เปิดเส้นทางติดต่อห้าหมู่บ้านรอบข้างและจ้างทหารแตกทัพได้',
+    ],
+    'zhang-rise': [
+      'เส้นทางค้าขาดช่วง ราคาซื้อของในตลาดอำเภอแพงขึ้น 10%',
+      'ทั้งฝ่ายหยวนและฝ่ายผ้าแดงเริ่มระดมกำลังหนักขึ้นก่อนปลายปี',
+    ],
+  };
+
+  const cleanEvents = (events || []).map(ev =>
+    EVENT_CHANGES_OVERRIDE[ev.id]
+      ? { ...ev, changes: EVENT_CHANGES_OVERRIDE[ev.id] }
+      : ev,
   );
+
+  // รวมข่าวปฏิทินจาก village + fort เรียงตามปีและเดือน พร้อมเกลาคำหลุดยุค
+  const allNews = [...(vBy.news || []), ...(fBy.news || [])]
+    .map(n =>
+      n?.text?.includes('รอดได้ไง')
+        ? { ...n, text: n.text.replace('รอดแบบไม่มีใครเข้าใจว่ารอดได้ไง', 'รอดพ้นการล้อมมาได้อย่างเหลือเชื่อ') }
+        : n,
+    )
+    .sort((a, b) => a.y - b.y || a.m - b.m);
 
   return {
     village: vBy,
     fort: fBy,
     extra: eBy,
-    events,
+    events: cleanEvents,
     news: allNews,
   };
 }
 
-// เลือกข้อความจาก bundle ตามปี (ปี 1 เน้น village.json, ปี 2+ เน้น fort.json + act1-extra.json)
+// เลือกข้อความจาก bundle ตามปี (ให้ extra override ได้เสมอทุกปี)
 export function findTextEntry(bundle, type, on, opts = {}) {
   const year = opts.year ?? 1351;
   const want = opts.want;
   const pools =
     year >= 1352
       ? [bundle.extra[type], bundle.fort[type], bundle.village[type]]
-      : [bundle.village[type], bundle.extra[type], bundle.fort[type]];
+      : [bundle.extra[type], bundle.village[type], bundle.fort[type]];
 
   const matches = [];
   for (const pool of pools) {

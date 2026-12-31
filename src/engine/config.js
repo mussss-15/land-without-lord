@@ -12,7 +12,7 @@ function deepFreeze(obj) {
 }
 
 export const SAVE_KEY = 'lwl-save-v2';
-export const CURRENT_VERSION = 2;
+export const CURRENT_VERSION = 3;
 
 export const TURN_PHASES = deepFreeze([
   'play',
@@ -40,13 +40,17 @@ export const LOAD = deepFreeze({
   iron: 1 / 50,
 });
 
-// ค่าเศรษฐกิจและกติกาพื้นฐานจาก game-kit/js/rules.js
+// ค่าเศรษฐกิจและกติกาพื้นฐาน (เก็บเกี่ยว 3 ฤดู ใบไม้ผลิ/ร้อน/ใบไม้ร่วง หนาว=0 ปรับสมดุลให้ตึงมือจริง)
 export const C = deepFreeze({
-  eat: 0.25,
+  eat: 0.272,
   soldierEat: 0.375,
   mu: 15,
   tend: 20,
   seed: 0.1,
+  // สัดส่วนผลผลิตข้าวต่อหมู่ (ใบไม้ผลิ 23% / ร้อน 27% / ใบไม้ร่วง 50% รวม 3 ฤดู = 0.97× ของฐานปี) เข้าต้นเดือนสุดท้ายของฤดู
+  yieldScale: 0.97,
+  seasonHarvestShare: [0.23, 0.27, 0.50, 0],
+  startHouse: 320,
   taxes: [0, 0.1, 0.2, 0.3, 0.45],
   taxNames: ['งดเก็บ', 'เบา 10%', 'กลาง 20%', 'หนัก 30%', 'รีด 45%'],
   taxHeart: [10, 5, 0, -10, -24],
@@ -175,8 +179,9 @@ export const BUILDINGS = deepFreeze({
 // ค่ากติกาขั้นป้อม (ปี 1352-53) จาก game-kit/design/FORT.md + fort-sim.js + PLAN.md
 export const FORT = deepFreeze({
   orders: 4,
-  wage: 0.25,
-  wageFree: 60,
+  countyOrders: 5,
+  wage: 0.45,
+  wageFree: 70,
   hire: 3,
   hireMax: 40,
   hireMin: 5,
@@ -201,9 +206,9 @@ export const FORT = deepFreeze({
   wave: [0, 520, 640],
   waveSpread: 0.15,
   waveFoe: 0.18,
-  raid: [0, 65, 205], // ปรับจาก [0, 115, 265] ตามมติผู้ใช้ เพื่อชดเชย refusedFoes ปี 2-3 ที่ fort-sim.js L53 ไม่เคยนับ
+  raid: [0, 80, 220],
   raidRich: 0.018,
-  forage: 0.55,
+  forage: 0.80,
   forageRebelBelow: 30,
   forageYuanBelow: 25,
   openVillageTargetChance: 0.6,
@@ -211,20 +216,20 @@ export const FORT = deepFreeze({
   moodHeavy: 0.4,
   taxFlee: [0, 0, 0, 0.05, 0.11],
   bothCap: 55,
-  moodTop: 60,
-  lowHeartFleeThreshold: 12,
+  moodTop: 65,
+  lowHeartFleeThreshold: 15,
   lowHeartFleeRate: 0.08,
   recruitHeart: 110,
   draftHeart: 120,
   close: {
     rice: 0.30,
     men: 0.35,
-    foe: 300,
-    rich: 0.028,
-    help: 40,
-    helpAt: 65,
-    paidThreshold: 0.95,
-    bothPaidScale: 0.6,
+    foe: 155,
+    rich: 0.095,
+    help: 34,
+    helpAt: 58,
+    paidThreshold: 0.99,
+    bothPaidScale: 0.85,
     unpaidScale: 0.6,
   },
   dry: [0.65, 0.4, 0.5],
@@ -238,6 +243,72 @@ export const FORT = deepFreeze({
   collapsePeople: 250,
   easyEnemyScale: 0.8,
   act1Seasons: 12,
+});
+
+// พื้นเพตัวละครผู้เล่น (none ใช้สำหรับจำลองสมดุลมาตรฐานโดยไม่มีโบนัสตั้งต้น)
+export const PLAYER_ORIGINS = deepFreeze({
+  none: {
+    id: 'none',
+    th: 'นายด่านชายแดน',
+    desc: 'ผู้ดูแลด่านขนาดเล็กในลุ่มน้ำหวย',
+    perk: 'สมดุลทุกด้าน',
+    baseStats: { war: 2, admin: 2, trade: 2, diplo: 2 },
+    initBonus: {},
+  },
+  guard: {
+    id: 'guard',
+    th: 'อดีตนายกองด่าน',
+    desc: 'เคยคุมทหารชายแดน รู้วิธีฝึกแถวและรับศึกโจร',
+    perk: 'เริ่มมีอาวุธ +12 ชุด · ฝึกทหารเร็วขึ้น +20%',
+    baseStats: { war: 4, admin: 2, trade: 2, diplo: 2 },
+    initBonus: { arms: 12 },
+  },
+  scholar: {
+    id: 'scholar',
+    th: 'บัณฑิตตกอับ',
+    desc: 'สอบตกหน้าประตูเมืองหลวง แต่คล่องบัญชีและการวางผัง',
+    perk: 'งานก่อสร้างเร็วขึ้น +15% · เริ่มมีชื่อเสียง +8',
+    baseStats: { war: 2, admin: 4, trade: 2, diplo: 2 },
+    initBonus: { fame: 8 },
+  },
+  merchant: {
+    id: 'merchant',
+    th: 'บุตรพ่อค้าคาราวาน',
+    desc: 'เคยวิ่งเส้นข้าวกับเกลือ รู้จังหวะตลาดและเส้นทางขนส่ง',
+    perk: 'เริ่มมีเงิน +60 ตำลึง · ซื้อถูกและขายแพงขึ้น 10%',
+    baseStats: { war: 2, admin: 2, trade: 4, diplo: 2 },
+    initBonus: { silver: 60 },
+  },
+  headman: {
+    id: 'headman',
+    th: 'ลูกผู้ใหญ่บ้าน',
+    desc: 'เติบโตมากับผืนนา ชาวบ้านและตำบลใกล้เคียงคุ้นหน้า',
+    perk: 'ใจชาวบ้านเริ่ม +10 · หมู่บ้านรอบข้างไว้ใจเร็วขึ้น 20%',
+    baseStats: { war: 2, admin: 2, trade: 2, diplo: 4 },
+    initBonus: { heart: 10 },
+  },
+});
+
+// เส้นทางยศ 8 ขั้น (ขั้น 1-4 ทางเดียวกัน, ขั้น 5-8 แยกสายภักดีและสายตั้งตน)
+export const RANK_LADDER = deepFreeze({
+  common: [
+    { id: 'r1', rank: 1, th: 'นายด่าน', playable: true, bonus: 'เริ่มปกครองหมู่บ้าน' },
+    { id: 'r2', rank: 2, th: 'นายตำบล', playable: true, bonus: 'หน้าหนาวเพิ่ม +1 คำสั่ง · แจกข้าวหมู่บ้านลดต้นทุน' },
+    { id: 'r3', rank: 3, th: 'นายอำเภอ', playable: true, bonus: 'คำสั่ง 5/ฤดู · ขยายผังเขตปกครองขั้นเมือง' },
+    { id: 'r4', rank: 4, th: 'เจ้าเมือง', playable: false, bonus: 'ปลดล็อกในอัปเดตขั้นเมือง (ค.ศ. 1354+)' },
+  ],
+  loyal: [
+    { id: 'l5', rank: 5, th: 'ข้าหลวง', playable: false },
+    { id: 'l6', rank: 6, th: 'ผู้ว่ามณฑล', playable: false },
+    { id: 'l7', rank: 7, th: 'อ๋องพระราชทาน', playable: false },
+    { id: 'l8', rank: 8, th: 'อัครเสนาบดี', playable: false },
+  ],
+  rebel: [
+    { id: 'b5', rank: 5, th: 'จอมทัพ', playable: false },
+    { id: 'b6', rank: 6, th: 'เจ้าก๊ก', playable: false },
+    { id: 'b7', rank: 7, th: 'อ๋องตั้งตนเอง', playable: false },
+    { id: 'b8', rank: 8, th: 'ฮ่องเต้', playable: false },
+  ],
 });
 
 // ค่ากติกานายทัพและบัญชีใจจาก game-kit/design/OFFICERS.md + betray-sim.js + PLAN.md
@@ -327,6 +398,8 @@ export const CONFIG = deepFreeze({
   C,
   BUILDINGS,
   FORT,
+  PLAYER_ORIGINS,
+  RANK_LADDER,
   LOY,
   WANT,
   SPECIALTIES,

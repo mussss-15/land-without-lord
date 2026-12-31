@@ -1,10 +1,18 @@
-// ตัวคุมสถานะหน้าจอ, เซฟ/โหลด localStorage (lwl-save-v2), และ event delegation
+// ตัวคุมสถานะหน้าจอ, สร้างตัวละคร, เซฟ/โหลด localStorage + IndexedDB และ event delegation
 
 import * as E from '../engine/index.js';
 import { formatEntry, formatLogLine } from '../content/loader.js';
 import { applyPlayerNameText, renderHudBar, renderTopShell } from './hud.js';
 import { renderCityView, syncSeasonMusic } from './city-view.js';
-import { icon, sliceSvg, startFlagLoop, stopFlagLoop } from './assets.js';
+import {
+  icon,
+  PLAYER_PRESETS,
+  previewPlayerPortrait,
+  rankTitle,
+  sliceSvg,
+  startFlagLoop,
+  stopFlagLoop,
+} from './assets.js';
 
 const TABS = [
   ['eco', 'เศรษฐกิจ', 'rice'],
@@ -13,6 +21,8 @@ const TABS = [
   ['pol', 'การเมือง', 'seal'],
   ['log', 'พงศาวดาร', 'book'],
 ];
+
+const SELECTABLE_ORIGINS = ['guard', 'scholar', 'merchant', 'headman'];
 
 export function createApp(rootEl, bundle) {
   const app = {
@@ -27,11 +37,14 @@ export function createApp(rootEl, bundle) {
     },
     mobilePanelOpen: false,
     matterId: null,
-    selectedVillageId: 'mkt',
+    selectedVillage: 'mkt',
     draft: {
       difficulty: 'normal',
-      playerName: 'บ้านหินขาว',
+      playerName: 'เฉินอี้',
+      homeName: 'บ้านหินขาว',
+      face: 'hans-m',
       gender: 'm',
+      origin: 'guard',
       relief: 0,
       deal: ['rice', 0],
       amt: 0,
@@ -44,7 +57,6 @@ export function createApp(rootEl, bundle) {
     },
     saveError: null,
     toastTimer: null,
-    // จุดต่อสำหรับข้อ 8-12 (แผงงาน, หน้าวิกฤต/อีเวนท์, ศึกสามแนว, สอนเล่น)
     hooks: {
       renderPanel: null,
       renderOverlay: null,
@@ -222,8 +234,8 @@ export function createApp(rootEl, bundle) {
     scheduleSave();
   }
 
-  function renderTabsHtml() {
-    return `<nav class="tab-bar" role="group" aria-label="หมวดงาน">${TABS.map(
+  function renderTabsHtml(extraClass = '') {
+    return `<nav class="tab-bar${extraClass ? ' ' + extraClass : ''}" role="group" aria-label="หมวดงาน">${TABS.map(
       ([id, label, ic]) =>
         `<button type="button" data-tab="${id}" aria-pressed="${app.tab === id && (app.mobilePanelOpen || isDesktop())}">${icon(ic, 20)}<span>${label}</span></button>`,
     ).join('')}</nav>`;
@@ -234,7 +246,7 @@ export function createApp(rootEl, bundle) {
     if (app.tab === 'all') {
       const ms = E.matters(S);
       return `<h2>เรื่องค้าง (${ms.length})</h2>
-        <p>ไม่ต้องตอบทุกเรื่อง แก้ต้นเหตุแล้วหมุดจะหายไปเอง</p>
+        <p>เลือกดูรายงานที่สำคัญ ปรับจัดการตามกำลังของเมือง</p>
         ${ms.map(m => {
           const entry = formatEntry(bundle, m.isCrisis ? 'crisis' : 'matter', m.on, m.v, { year: S.year });
           return `<button type="button" class="matter-row${m.hot ? ' now' : ''}" data-matter="${m.on}"><span>${entry?.title || m.on}</span></button>`;
@@ -244,7 +256,7 @@ export function createApp(rootEl, bundle) {
       const lines = S.log.map(l => `<p class="ln">${E.SEASONS[l.q]} ${l.y}: ${formatLogLine(bundle, l)}</p>`).join('');
       return `<h2>พงศาวดาร</h2>${lines || '<p>ยังไม่มีบันทึกในรอบนี้</p>'}`;
     }
-    const labels = { eco: 'เศรษฐกิจ', dev: 'พัฒนา', army: 'ทัพ', pol: 'การเมือง' };
+    const labels = { eco: 'เศรษฐกิจ', dev: 'พัฒนา', army: 'ทัพ', pol: 'การเมือง', profile: 'ตัวละคร' };
     return `<h2>${labels[app.tab] || 'แผงงาน'}</h2>
       <ul class="kv">
         <li>ประชากร <b>${E.people(S).toLocaleString('en')} คน</b></li>
@@ -266,11 +278,20 @@ export function createApp(rootEl, bundle) {
     if (saved && !saved.ok) {
       warnHtml =
         saved.error === 'newer-version'
-          ? `<p class="save-warn">พบเซฟเวอร์ชันใหม่กว่า (v${saved.version}) ระบบยังไม่ลบเซฟเดิม คุณสามารถเริ่มรอบใหม่ได้</p>`
-          : `<p class="save-warn">ไฟล์เซฟเดิมอ่านไม่ได้ ระบบยังไม่ลบเซฟเดิม สามารถกดเริ่มรอบใหม่ได้</p>`;
+          ? `<p class="save-warn">พบเซฟรุ่นใหม่กว่า (v${saved.version}) ระบบเก็บไฟล์เดิมไว้ให้แล้ว</p>`
+          : `<p class="save-warn">ไฟล์เซฟเดิมเสียหาย สามารถเริ่มเส้นทางใหม่ได้ทันที</p>`;
     }
 
+    const originMeta = E.getOriginMeta(app.draft.origin);
+    const previewSvg = previewPlayerPortrait({ face: app.draft.face, look: 'r1', stage: 0 });
     const settingsHtml = app.hooks.renderSettings ? app.hooks.renderSettings(app) : '';
+
+    let continueLabel = '';
+    if (hasValidSave) {
+      const sv = saved.state;
+      const rName = rankTitle(sv.player?.rank);
+      continueLabel = `เล่นต่อ · ${rName} (${E.SEASONS[sv.q]} ${sv.year})`;
+    }
 
     rootEl.innerHTML = `
       <div class="title-screen">
@@ -285,34 +306,71 @@ export function createApp(rootEl, bundle) {
         </div>
         <div class="title-hero">
           <div class="flag-row">
-            <span data-flag="us" data-flag-size="34"></span>
-            <div class="title-logo">${globalThis.UI.logo(72)}</div>
-            <span data-flag="yuan" data-flag-size="34"></span>
+            <span data-flag="us" data-flag-size="32"></span>
+            <div class="title-logo">${globalThis.UI.logo(64)}</div>
+            <span data-flag="yuan" data-flag-size="32"></span>
           </div>
-          <p class="title-sub">ค.ศ. 1351–1353 · รอบแรก 12 ฤดู หมู่บ้านถึงป้อม</p>
+          <p class="title-sub">ค.ศ. 1351 · ลุ่มน้ำหวย ปลายราชวงศ์หยวน</p>
         </div>
         <div class="title-card">
           ${warnHtml}
-          <label for="inp-name">ชื่อหมู่บ้านของคุณ
-            <input type="text" id="inp-name" class="title-input" maxlength="24" autocomplete="off">
-          </label>
-          <div>
-            <b>ความยาก</b>
-            <div class="seg" style="margin-top:4px">
-              <button type="button" data-diff="normal" aria-pressed="${app.draft.difficulty === 'normal'}">ปกติ</button>
-              <button type="button" data-diff="easy" aria-pressed="${app.draft.difficulty === 'easy'}">ง่าย (กำลังศัตรู 0.8×)</button>
+          ${
+            hasValidSave
+              ? `<button type="button" class="g-btn gold full-btn" id="btn-continue">${continueLabel}</button>`
+              : ''
+          }
+          <div class="creator-head">
+            <div class="creator-portrait" id="creator-portrait" aria-hidden="true">${previewSvg}</div>
+            <div class="creator-inputs">
+              <label for="inp-player-name">ชื่อตัวละคร
+                <input type="text" id="inp-player-name" class="title-input" maxlength="20" autocomplete="off">
+              </label>
+              <label for="inp-home-name">ชื่อหมู่บ้านตั้งต้น
+                <input type="text" id="inp-home-name" class="title-input" maxlength="24" autocomplete="off">
+              </label>
             </div>
           </div>
+
+          <div class="creator-sec">
+            <b>เชื้อสายและรูปลักษณ์</b>
+            <div class="preset-grid">
+              ${PLAYER_PRESETS.map(
+                p =>
+                  `<button type="button" class="preset-btn" data-face="${p.id}" aria-pressed="${app.draft.face === p.id}">${p.th}</button>`,
+              ).join('')}
+            </div>
+          </div>
+
+          <div class="creator-sec">
+            <b>พื้นเพตัวละคร</b>
+            <div class="origin-grid">
+              ${SELECTABLE_ORIGINS.map(id => {
+                const o = E.PLAYER_ORIGINS[id];
+                return `<button type="button" class="origin-btn" data-origin="${id}" aria-pressed="${app.draft.origin === id}">${o.th}</button>`;
+              }).join('')}
+            </div>
+            <p class="origin-perk" id="creator-origin-perk"><b>${originMeta.th}:</b> ${originMeta.perk}</p>
+          </div>
+
+          <div class="creator-sec">
+            <b>ความยาก</b>
+            <div class="seg seg-2" style="margin-top:4px">
+              <button type="button" data-diff="normal" aria-pressed="${app.draft.difficulty === 'normal'}">ปกติ</button>
+              <button type="button" data-diff="easy" aria-pressed="${app.draft.difficulty === 'easy'}">ง่าย (ศัตรูลดกำลัง)</button>
+            </div>
+          </div>
+
           <div class="title-actions">
-            ${hasValidSave ? `<button type="button" class="g-btn gold" id="btn-continue">เล่นต่อ (ฤดู${E.SEASONS[saved.state.q]} ${saved.state.year})</button>` : ''}
-            <button type="button" class="g-btn${newGameConfirmPending ? ' danger' : ''}" id="btn-new">${newGameConfirmPending ? 'กดอีกครั้งเพื่อเริ่มใหม่ (ทับเซฟเดิม)' : 'เริ่มปี 1351'}</button>
+            <button type="button" class="g-btn${newGameConfirmPending ? ' danger' : ''}" id="btn-new">${newGameConfirmPending ? 'กดอีกครั้งเพื่อเริ่มเส้นทางใหม่ (ทับเซฟเดิม)' : 'รับตำแหน่งนายด่าน · ค.ศ. 1351'}</button>
           </div>
         </div>
         <div id="settings-host">${settingsHtml}</div>
       </div>
     `;
-    const nameInput = rootEl.querySelector('#inp-name');
-    if (nameInput) nameInput.value = app.draft.playerName;
+    const pInput = rootEl.querySelector('#inp-player-name');
+    if (pInput) pInput.value = app.draft.playerName;
+    const hInput = rootEl.querySelector('#inp-home-name');
+    if (hInput) hInput.value = app.draft.homeName;
     startFlagLoop(rootEl);
     syncSeasonMusic(null);
   }
@@ -320,15 +378,21 @@ export function createApp(rootEl, bundle) {
   function renderIntro() {
     stopFlagLoop();
     const S = app.S;
+    const originMeta = E.getOriginMeta(S.player.origin);
     rootEl.innerHTML = `
       <div class="title-screen" style="justify-content:flex-end">
         <div class="title-bg">${sliceSvg(globalThis.Scenes.city(1, 'spring', { state: { wall: 'none' } }).svg)}</div>
-        <div class="g-scroll overlay-inner" style="position:relative;z-index:2;max-width:460px;margin:auto 0 8px">
-          <h2><span data-player-name></span> · ใบไม้ผลิ ค.ศ. 1351</h2>
-          <p>คุณเป็นนายด่านตกอับ ดูแลคน 620 คน ข้าวชาวบ้านไม่พอถึงวันเกี่ยว และบนเขามีโจรคอยปล้น</p>
-          <p><b>ระบบข้าวพื้นฐาน:</b> ข้าวเก็บเกี่ยวเข้าคลังทุกฤดู (<b>ใบไม้ผลิ / ร้อน / ใบไม้ร่วง</b>) แบ่งเป็น <b>ข้าวชาวบ้าน</b> (เลี้ยงราษฎร) กับ <b>ข้าวยุ้งหลวง</b> (เลี้ยงทหารและส่งส่วย) ส่วน <b>ฤดูหนาว</b> ทำนาไม่ได้ ต้องตุนข้าวและฟืนไว้ให้พอ · หากของขาดหรือมีไม้/เหล็กเหลือ สามารถจัดคน <b>หาบขน</b> ไปซื้อขายที่ตลาดได้</p>
-          <p>เกมบันทึกอัตโนมัติทุกการกระทำ ปิดหน้าต่างแล้วเปิดกลับมาเล่นต่อได้ทันที</p>
-          <button type="button" class="g-btn full-btn" id="btn-enter-city">เข้าหมู่บ้าน</button>
+        <div class="g-scroll overlay-inner intro-card" style="position:relative;z-index:2;max-width:460px;margin:auto 0 8px">
+          <div class="intro-who">
+            <div class="intro-face">${previewPlayerPortrait({ face: S.player.face, look: S.player.rank, stage: 0 })}</div>
+            <div>
+              <h2><span data-home-name></span> · ใบไม้ผลิ ค.ศ. 1351</h2>
+              <p class="intro-tag">${rankTitle(S.player.rank)} <span data-player-name></span> · ${originMeta.th}</p>
+            </div>
+          </div>
+          <p>ราชสำนักหยวนระส่ำระสาย แม่น้ำฮวงโหเพิ่งแตกฝั่ง หมายเกณฑ์คนขุดน้ำและใบสั่งส่วยข้าวส่งลงมาถึงด่านพร้อมกัน ทั้งที่ข้าวในโอ่งชาวบ้านทั้ง 620 ชีวิตกำลังจะหมดลงในสองเดือนข้างหน้า</p>
+          <p>บนสันเขามีโจรป่าคอยจ้องลงมาปล้นปลายปี ส่วนข่าวลือเรื่องผู้คนโพกผ้าแดงเริ่มแพร่สะพัดทั่วลุ่มน้ำหวย — จากนายด่านไร้ชื่อ จะรอดพ้นปีข้าวยากหมากแพงหรือไต่เต้าขึ้นเป็นใหญ่ ล้วนอยู่ที่มือของท่าน</p>
+          <button type="button" class="g-btn gold full-btn" id="btn-enter-city">เปิดประตูเข้าหมู่บ้าน</button>
         </div>
       </div>
     `;
@@ -347,7 +411,6 @@ export function createApp(rootEl, bundle) {
     const tutorialHtml = app.hooks.renderTutorial ? app.hooks.renderTutorial(app) : '';
     const settingsHtml = app.hooks.renderSettings ? app.hooks.renderSettings(app) : '';
 
-    // หากกำลังอยู่ในหน้าศึกสามแนว (ข้อ 10)
     if (S.activeBattle && app.hooks.renderWar) {
       stopFlagLoop();
       rootEl.innerHTML = `${app.hooks.renderWar(app)}<div id="tut-host">${tutorialHtml}</div><div id="settings-host">${settingsHtml}</div>`;
@@ -373,10 +436,10 @@ export function createApp(rootEl, bundle) {
             <button type="button" class="g-btn paper" id="btn-matters">เรื่องค้าง ${ms.length}</button>
             <button type="button" class="g-btn${hotCount ? '' : ' gold'}" id="btn-end-season">จบฤดู${E.SEASONS[S.q]}</button>
           </div>
-          ${renderTabsHtml()}
+          ${renderTabsHtml('stage-tabs')}
         </div>
         <aside class="side-col${app.mobilePanelOpen ? ' open' : ''}" aria-label="แผงงาน">
-          ${renderTabsHtml()}
+          ${renderTabsHtml('desk-tabs')}
           <div class="work-scroll" id="work-scroll">
             <button type="button" class="work-close" id="btn-close-panel" aria-label="ปิดแผง">${icon('close', 22)}</button>
             ${panelBody}
@@ -416,7 +479,7 @@ export function createApp(rootEl, bundle) {
         newGameConfirmPending = true;
         playSfx('click');
         render();
-        toast('มีเซฟเดิมอยู่ กด "เริ่มใหม่" อีกครั้งเพื่อยืนยัน หรือกด "เล่นต่อ"');
+        toast('มีเซฟเดิมอยู่ กดอีกครั้งเพื่อเริ่มใหม่ หรือกด "เล่นต่อ"');
         return;
       }
     }
@@ -424,10 +487,14 @@ export function createApp(rootEl, bundle) {
     unlockAudio();
     playSfx('drumroll');
     const seed = 1 + Math.floor(Math.random() * 9999);
+    const preset = PLAYER_PRESETS.find(p => p.id === app.draft.face) || PLAYER_PRESETS[0];
     const S = E.createInitialState(seed, {
       difficulty: app.draft.difficulty,
-      name: app.draft.playerName || 'บ้านหินขาว',
-      gender: app.draft.gender,
+      playerName: app.draft.playerName || 'เฉินอี้',
+      homeName: app.draft.homeName || 'บ้านหินขาว',
+      face: preset.id,
+      gender: preset.gender,
+      origin: app.draft.origin || 'guard',
     });
     E.startSeason(S, { eventsData: bundle.events });
     app.S = S;
@@ -459,22 +526,20 @@ export function createApp(rootEl, bundle) {
     return true;
   }
 
-  // เปิดเกมกลับมาให้กู้คืนเซฟอัตโนมัติทันที หากผู้เล่นปิดหน้าต่างระหว่างเล่นโดยไม่ได้กดออกล็อบบี้
   async function bootResume() {
     await restoreFromBackupIfNeeded();
     if (!isSessionActive()) return false;
     const res = readSaved();
-    if (res && res.ok && res.state && !res.state.stats?.over && res.state.done < E.FORT.act1Seasons) {
+    if (res && res.ok && res.state && !res.state.stats?.over) {
       const ok = continueSavedGame(true);
       if (ok) {
-        toast(`ดำเนินการต่อจากเซฟอัตโนมัติ (ฤดู${E.SEASONS[res.state.q]} ${res.state.year})`);
+        toast(`เปิดเซฟเดิม · ${E.SEASONS[res.state.q]} ค.ศ. ${res.state.year}`);
       }
       return ok;
     }
     return false;
   }
 
-  // บันทึกอัตโนมัติทันทีเมื่อผู้เล่นพับจอ สลับแอป หรือปิดหน้าต่าง
   const flushSave = () => {
     if (app.S && app.screen !== 'title') {
       save();
@@ -522,8 +587,12 @@ export function createApp(rootEl, bundle) {
   // Event delegation ส่วนกลาง
   rootEl.addEventListener('input', e => {
     const t = e.target;
-    if (t.id === 'inp-name') {
+    if (t.id === 'inp-player-name') {
       app.draft.playerName = t.value;
+      return;
+    }
+    if (t.id === 'inp-home-name') {
+      app.draft.homeName = t.value;
       return;
     }
     if (app.hooks.onInput?.(app, e)) return;
@@ -550,9 +619,30 @@ export function createApp(rootEl, bundle) {
       return;
     }
 
+    if (btn?.dataset.face) {
+      newGameConfirmPending = false;
+      const preset = PLAYER_PRESETS.find(p => p.id === btn.dataset.face);
+      if (preset) {
+        app.draft.face = preset.id;
+        app.draft.gender = preset.gender;
+        playSfx('click');
+        render();
+      }
+      return;
+    }
+
+    if (btn?.dataset.origin && E.PLAYER_ORIGINS[btn.dataset.origin]) {
+      newGameConfirmPending = false;
+      app.draft.origin = btn.dataset.origin;
+      playSfx('click');
+      render();
+      return;
+    }
+
     if (btn?.dataset.diff) {
       newGameConfirmPending = false;
       app.draft.difficulty = btn.dataset.diff;
+      playSfx('click');
       render();
       return;
     }
@@ -577,6 +667,18 @@ export function createApp(rootEl, bundle) {
     }
 
     if (!app.S) return;
+
+    if (btn?.id === 'btn-player-profile') {
+      playSfx('page');
+      if (!isDesktop() && app.mobilePanelOpen && app.tab === 'profile') {
+        app.mobilePanelOpen = false;
+      } else {
+        app.tab = 'profile';
+        app.mobilePanelOpen = true;
+      }
+      render();
+      return;
+    }
 
     if (app.hooks.onClick?.(app, e, btn)) return;
 

@@ -176,21 +176,33 @@ export function createOfficer(S, opts = {}) {
   return officer;
 }
 
-// ข้อตกลงที่ 4: นายทัพคนแรกมาเมื่อเข้าปี 1352 และมีทหาร >= 100 คน (จากกองอาสาเดิม)
+// นายทัพคนแรกมาเมื่อเข้าปี 1352 และมีทหาร >= 100 คน; ตั้งแต่ปี 1354+ ถ้าถึงขั้นป้อมและมีทหาร >= 180 จะมีนายทัพคนที่สองมาสมทบ
 export function checkFirstOfficer(S) {
   if (S.year < LOY.firstOfficerMinYear) return null;
   if (S.home.men < LOY.firstOfficerMinMen) return null;
-  if (S.officers.list.length > 0) return null;
-
-  return createOfficer(S, {
-    role: 'vanguard',
-    seed: S.seed * 31 + 19421,
-    specialty: 'combat',
-    location: 'home',
-    men: S.home.men,
-    rank: 1,
-    wantKnown: false,
-  });
+  if (S.officers.list.length === 0) {
+    return createOfficer(S, {
+      role: 'vanguard',
+      seed: S.seed * 31 + 19421,
+      specialty: 'combat',
+      location: 'home',
+      men: S.home.men,
+      rank: 1,
+      wantKnown: false,
+    });
+  }
+  if (S.year >= 1354 && S.tier >= 2 && S.home.men >= 180 && S.officers.list.length < 2) {
+    return createOfficer(S, {
+      role: 'crossbow',
+      seed: S.seed * 47 + 31013,
+      specialty: 'scout',
+      location: 'home',
+      men: Math.round(S.home.men * 0.4),
+      rank: 1,
+      wantKnown: false,
+    });
+  }
+  return null;
 }
 
 // ---------- คำสั่งผู้เล่นต่อนายทัพ ----------
@@ -268,6 +280,7 @@ export function stripOfficer(S, id, newMen, opts = {}) {
   const targetMen = Math.max(0, R(newMen));
   const lowered = targetMen < officer.men || Boolean(opts.lowerRank);
   officer.men = targetMen;
+  officer.menCap = targetMen;
   if (opts.lowerRank && officer.rank > 1) officer.rank--;
   if (lowered && !officer.omen.active) {
     addLedgerEntry(S, officer, 'stripped', LOY.humiliated);
@@ -385,9 +398,9 @@ export function stepOfficersSeason(S, opts = {}) {
 
     fadeLedger(o);
 
-    // ในองก์ 1 นายทัพคนแรกประจำฐานจะถือยอดทหารประจำของฐาน
+    // นายทัพคนแรกประจำฐานจะถือยอดทหารประจำของฐาน ยกเว้นถูกผู้เล่นจำกัดเพดานผ่าน stripOfficer
     if (act === 1 && S.officers.list.length === 1 && o.location === 'home' && !opts.preserveMen) {
-      o.men = S.home.men;
+      o.men = typeof o.menCap === 'number' ? Math.min(S.home.men, o.menCap) : S.home.men;
     }
   }
 

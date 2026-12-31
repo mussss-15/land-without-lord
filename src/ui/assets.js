@@ -1,6 +1,8 @@
 // ตัวเรียกภาพและธงโบก 4 เฟรมจาก game-kit (ห้ามวาดภาพใหม่ถ้ามีใน catalog.json)
+import { playerAgeStage, playerLookForContext } from '../engine/index.js';
 
-const RANK_LABELS = Object.freeze({
+export const RANK_LABELS = Object.freeze({
+  r0: 'ก่อนรับตำแหน่ง',
   r1: 'นายด่าน',
   r2: 'นายตำบล',
   r3: 'นายอำเภอ',
@@ -13,6 +15,25 @@ const RANK_LABELS = Object.freeze({
   b6: 'เจ้าก๊ก',
   b7: 'อ๋องตั้งตนเอง',
   b8: 'ฮ่องเต้',
+  war1: 'ชุดศึก',
+  war2: 'ชุดศึกขุนพล',
+  prison: 'นักโทษ',
+  hermit: 'ปลีกวิเวก',
+});
+
+export const PLAYER_PRESETS = Object.freeze([
+  { id: 'hans-m', th: 'ฮั่นใต้ ชาย', gender: 'm' },
+  { id: 'hans-f', th: 'ฮั่นใต้ หญิง', gender: 'f' },
+  { id: 'hann-m', th: 'ฮั่นเหนือ ชาย', gender: 'm' },
+  { id: 'hann-f', th: 'ฮั่นเหนือ หญิง', gender: 'f' },
+  { id: 'semu-m', th: 'เซ่อมู่ ชาย', gender: 'm' },
+  { id: 'semu-f', th: 'เซ่อมู่ หญิง', gender: 'f' },
+  { id: 'mong-m', th: 'มองโกล ชาย', gender: 'm' },
+  { id: 'mong-f', th: 'มองโกล หญิง', gender: 'f' },
+]);
+
+const NPC_JOB_OVERRIDES = Object.freeze({
+  clerk: 'เสมียนประจำด่าน',
 });
 
 export function rankTitle(rankId) {
@@ -42,12 +63,19 @@ export function picture(ref, gender = 'm') {
   return '';
 }
 
-export function playerPortrait(S, expr = 'neutral') {
+export function playerPortrait(S, expr = 'neutral', opts = {}) {
   const faceSpec = globalThis.Faces.player({
     face: S.player.face || 'hans-m',
-    look: S.player.rank || 'r1',
+    look: opts.look || playerLookForContext(S, Boolean(opts.inBattle)),
+    stage: playerAgeStage(S.player.age || 24),
+    scars: S.player.scars || [],
     expr,
   });
+  return globalThis.Faces.draw(faceSpec);
+}
+
+export function previewPlayerPortrait({ face = 'hans-m', look = 'r1', stage = 0, expr = 'neutral', scars = [] } = {}) {
+  const faceSpec = globalThis.Faces.player({ face, look, stage, expr, scars });
   return globalThis.Faces.draw(faceSpec);
 }
 
@@ -55,6 +83,7 @@ export function npcPortrait(role, seed, expr = 'neutral') {
   const generated = globalThis.Faces.gen(role, seed, { expr });
   return {
     ...generated,
+    job: NPC_JOB_OVERRIDES[role] || generated.job,
     svg: globalThis.Faces.draw(generated.face),
   };
 }

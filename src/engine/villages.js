@@ -1,6 +1,7 @@
 // ระบบ 5 หมู่บ้านรอบข้าง (ใช้งานตั้งแต่ปี 1352): คุ้มครอง แจกข้าว ปรับทหารเฝ้า เข้าร่วม ยึด ลุกฮือ
 import { FORT } from './config.js';
 import { addLog, cut, payOrder, R, trimJobs } from './economy.js';
+import { addPlayerXp, playerTrustMultiplier } from './player.js';
 import { r01 } from './rng.js';
 
 export function villageMeta(id) {
@@ -21,6 +22,23 @@ export function totalVillageGuards(S) {
 
 export function homeMen(S) {
   return Math.max(0, S.home.men - totalVillageGuards(S));
+}
+
+// นายทัพที่ประจำการ ณ หมู่บ้านช่วยเสริมกำลังเฝ้าเทียบเท่า 10 คน (กันลุกฮือและไม่นับว่าหมู่บ้านโล่ง)
+export function villageOfficerBonus(S, villageId) {
+  const list = S.officers?.list || [];
+  const hasOff = list.some(o => o.status === 'active' && o.location === villageId);
+  return hasOff ? 10 : 0;
+}
+
+export function villageEffectiveGuard(S, v) {
+  if (!v) return 0;
+  return (v.guard || 0) + villageOfficerBonus(S, v.id);
+}
+
+export function aidCost(S) {
+  // นายตำบล (r2+) เจรจาแจกข้าวช่วยหมู่บ้านได้ประหยัดขึ้น 15%
+  return S.player?.rank && S.player.rank !== 'r1' ? R(FORT.aid * 0.85) : FORT.aid;
 }
 
 export function clampVillageGuards(S) {
@@ -80,7 +98,7 @@ export function canAidVillage(S, id) {
   const v = getVillage(S, id);
   if (!v) return 'ไม่พบหมู่บ้าน';
   if (v.in) return 'เข้าร่วมกับเราแล้ว';
-  if (S.home.store < FORT.aid) return 'ข้าวในยุ้งไม่พอ';
+  if (S.home.store < aidCost(S)) return 'ข้าวในยุ้งไม่พอ';
   return S.home.orders < 1 ? 'คำสั่งหมด' : '';
 }
 
@@ -89,9 +107,10 @@ export function aidVillage(S, id) {
   if (err) return err;
   const v = getVillage(S, id);
   payOrder(S);
-  S.home.store -= FORT.aid;
-  v.trust += v.proud ? 0.5 : 1;
+  S.home.store -= aidCost(S);
+  v.trust += (v.proud ? 0.5 : 1) * playerTrustMultiplier(S);
   S.home.fame = cut(S.home.fame + FORT.aidFame, 0, 100);
+  addPlayerXp(S, 'diplo', 1);
   return '';
 }
 
@@ -125,23 +144,24 @@ export function absorbVillage(S, v, byForce = false, effectiveQ = S.q) {
     S.stats.tookByForce++;
   } else {
     S.stats.joinedPeaceful++;
+    addPlayerXp(S, 'diplo', 2);
     addLog(S, 'join', { village: villageName(v.id), n: v.pop });
   }
 }
 
 // ขั้นที่ 11: ความไว้ใจและหมู่บ้านเข้าร่วม (เฉพาะปี 2 ขึ้นไป)
-// เข้าร่วมตอนสิ้นฤดู q (เข้าสู่ฤดูถัดไป nextQ = (q + 1) % 4) ตรงกับจังหวะ absorb ใน fort-sim.js L59
 export function stepVillageTrustAndJoin(S, rep = null) {
   if (S.year < 1352) return [];
   const joined = [];
   const nextQ = (S.q + 1) % 4;
+  const trustMult = playerTrustMultiplier(S);
   for (const v of S.local.villages) {
     if (v.in) continue;
     if (v.guard > 0) {
       v.held++;
-      v.trust += v.proud ? 0.5 : 1;
+      v.trust += (v.proud ? 0.5 : 1) * trustMult;
     } else if (S.home.fame > 55) {
-      v.trust += 0.34;
+      v.trust += 0.34 * trustMult;
     }
     if (v.trust >= FORT.join) {
       absorbVillage(S, v, false, nextQ);
@@ -163,7 +183,7 @@ export function stepVillageRevolts(S, rep = null) {
       v.bySword = 0;
       continue;
     }
-    if (v.guard < FORT.forceGuard && r01(S.seed, S.done + 1, 60 + v.pop) < FORT.revolt) {
+    if (villageEffectiveGuard(S, v) < FORT.forceGuard && r01(S.seed, S.done + 1, 60 + v.pop) < FORT.revolt) {
       const p = Math.min(v.pop, S.home.civ * 0.5);
       v.in = false;
       v.trust = -1;

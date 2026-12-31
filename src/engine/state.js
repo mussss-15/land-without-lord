@@ -1,5 +1,5 @@
 // สร้างเซฟเริ่มต้น, อัปเกรดเวอร์ชันเซฟ, และตรวจความถูกต้องของเซฟทั้งเกม
-import { C, CURRENT_VERSION, DIFFICULTIES, FORT, TURN_PHASES } from './config.js';
+import { C, CURRENT_VERSION, DIFFICULTIES, FORT, PLAYER_ORIGINS, TURN_PHASES } from './config.js';
 import { mulberry32 } from './rng.js';
 
 export { CURRENT_VERSION };
@@ -70,9 +70,29 @@ export function createInitialState(seed = 1, opts = {}) {
   const camp = 48 + Math.round(r() * 10);
 
   const difficulty = DIFFICULTIES.includes(opts.difficulty) ? opts.difficulty : 'normal';
-  const gender = opts.gender === 'f' ? 'f' : 'm';
-  const face = typeof opts.face === 'string' && opts.face ? opts.face : (gender === 'f' ? 'hans-f' : 'hans-m');
-  const name = typeof opts.name === 'string' && opts.name.trim() ? opts.name.trim() : 'บ้านหินขาว';
+  const rawFace = typeof opts.face === 'string' && opts.face ? opts.face : '';
+  const gender =
+    opts.gender === 'f' || opts.gender === 'm'
+      ? opts.gender
+      : rawFace.endsWith('-f')
+        ? 'f'
+        : 'm';
+  const face = rawFace || (gender === 'f' ? 'hans-f' : 'hans-m');
+  const originKey = opts.origin && PLAYER_ORIGINS[opts.origin] ? opts.origin : 'none';
+  const origin = PLAYER_ORIGINS[originKey];
+  const bonus = origin.initBonus || {};
+
+  const playerName =
+    typeof opts.playerName === 'string' && opts.playerName.trim()
+      ? opts.playerName.trim()
+      : 'เฉินอี้';
+  const homeName =
+    typeof opts.homeName === 'string' && opts.homeName.trim()
+      ? opts.homeName.trim()
+      : typeof opts.name === 'string' && opts.name.trim()
+        ? opts.name.trim()
+        : 'บ้านหินขาว';
+  const startAge = Number.isFinite(Number(opts.age)) ? Math.max(18, Math.min(55, Math.floor(Number(opts.age)))) : 24;
 
   return {
     v: CURRENT_VERSION,
@@ -86,11 +106,18 @@ export function createInitialState(seed = 1, opts = {}) {
     turnPhase: 'play',
 
     player: {
-      name,
+      name: playerName,
       gender,
       face,
+      origin: originKey,
+      age: startAge,
+      scars: [],
+      lookOverride: null,
+      stats: { ...origin.baseStats },
+      xp: { war: 0, admin: 0, trade: 0, diplo: 0 },
       rank: 'r1',
-      path: 'loyal',
+      path: 'neutral',
+      milestones: [{ y: 1351, q: 0, text: `รับตำแหน่งนายด่านประจำ${homeName}` }],
       fledCount: 0,
       betrayedPact: 0,
       killedPrisoners: 0,
@@ -98,16 +125,17 @@ export function createInitialState(seed = 1, opts = {}) {
     },
 
     home: {
+      name: homeName,
       civ: 590,
       hands: 265,
       men: 30,
       vet: 0,
-      arms: 0,
+      arms: bonus.arms || 0,
       away: 0,
-      house: 800,
+      house: C.startHouse,
       store: 340,
       cap: 500,
-      silver: 140,
+      silver: 140 + (bonus.silver || 0),
       wood: 500,
       iron: 120,
       land: 3300,
@@ -121,8 +149,8 @@ export function createInitialState(seed = 1, opts = {}) {
       hauled: 0,
       built: {},
       queue: [],
-      heart: 55,
-      fame: 20,
+      heart: Math.min(100, 55 + (bonus.heart || 0)),
+      fame: Math.min(100, 20 + (bonus.fame || 0)),
       dry,
       fortReachedAt: 0,
     },
@@ -143,6 +171,7 @@ export function createInitialState(seed = 1, opts = {}) {
       camp,
       campSeen: false,
       campGone: false,
+      campCleared: false,
       crowd: 0,
       refused: 0,
       foes: 0,
@@ -168,6 +197,11 @@ export function createInitialState(seed = 1, opts = {}) {
       coalition: { active: false, target: null, seasons: 0, cooldownUntil: -1 },
       independenceUnlocked: false,
       declaredIndependent: false,
+    },
+
+    sandbox: {
+      milestone1353Shown: false,
+      continued: false,
     },
 
     events: {
@@ -316,13 +350,23 @@ export function migrateSave(raw) {
       : { ok: false, error: 'validation-failed', issues: check.issues, state: null };
   }
 
-  // version === 2: เติมฟิลด์ที่อาจขาดโดยไม่ทับค่าเดิม
+  // version === 2 หรือ 3: เติมฟิลด์ที่อาจขาดโดยไม่ทับค่าเดิม
   const defaults = createInitialState(raw.seed ?? 1);
   const merged = deepMergeDefaults(defaults, raw);
+  if (version === 2) {
+    // เซฟ v2 เดิมเก็บชื่อหมู่บ้านไว้ใน player.name
+    if (!raw.home?.name && raw.player?.name) {
+      merged.home.name = raw.player.name;
+      merged.player.name = 'เฉินอี้';
+    }
+    if (raw.local?.campGone && raw.year === 1351) {
+      merged.local.campCleared = true;
+    }
+  }
   merged.v = CURRENT_VERSION;
   const check = validateSave(merged);
   return check.ok
-    ? { ok: true, migrated: false, fromVersion: 2, state: merged }
+    ? { ok: true, migrated: version < CURRENT_VERSION, fromVersion: version, state: merged }
     : { ok: false, error: 'validation-failed', issues: check.issues, state: null };
 }
 

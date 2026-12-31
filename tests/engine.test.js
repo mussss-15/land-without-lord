@@ -12,11 +12,11 @@ import {
   seasonIndex,
 } from '../src/engine/state.js';
 
-test('Task 1: config constants are deeply frozen and match PLAN.md', () => {
-  assert.equal(CURRENT_VERSION, 2);
-  assert.equal(FORT.close.bothPaidScale, 0.6);
+test('Task 1: config constants are deeply frozen and match calibrated v3 balance', () => {
+  assert.equal(CURRENT_VERSION, 3);
+  assert.equal(FORT.close.bothPaidScale, 0.85);
   assert.equal(FORT.close.unpaidScale, 0.6);
-  assert.equal(FORT.close.paidThreshold, 0.95);
+  assert.equal(FORT.close.paidThreshold, 0.99);
   assert.equal(LOY.friendDead, -3);
   assert.equal(Object.keys(BUILDINGS).length, 11);
 
@@ -48,15 +48,18 @@ test('Task 1: mulberry32 PRNG is deterministic for the same seed', () => {
   assert.equal(new Set(uniq).size, 3);
 });
 
-test('Task 1: initial state matches Save Schema v2 and survives JSON round-trip', () => {
+test('Task 1: initial state matches Save Schema v3 and survives JSON round-trip', () => {
   const S = createInitialState(4821);
-  assert.equal(S.v, 2);
+  assert.equal(S.v, 3);
   assert.equal(S.seed, 4821);
   assert.equal(S.turnPhase, 'play');
   assert.equal(seasonIndex(S), 0);
   assert.equal(S.home.civ, 590);
   assert.equal(S.home.men, 30);
   assert.equal(S.home.hands, 265);
+  assert.equal(S.player.name, 'เฉินอี้');
+  assert.equal(S.home.name, 'บ้านหินขาว');
+  assert.equal(S.player.age, 24);
   assert.equal(S.local.villages.length, 5);
   assert.deepEqual(
     S.local.villages.map(v => v.id),
@@ -136,7 +139,7 @@ test('Task 1: activeBattle JSON round-trip and validation rejects SVG/corrupt/ne
   assert.equal(corrupt.ok, false);
   assert.equal(corrupt.error, 'corrupt-json');
 
-  // Migrate v1 save cleanly
+  // Migrate v1 save cleanly to v3
   const v1 = {
     v: 1, seed: 7, year: 1351, q: 1, done: 1,
     civ: 570, hands: 245, men: 30, vet: 1, arms: 0, away: 20,
@@ -154,10 +157,24 @@ test('Task 1: activeBattle JSON round-trip and validation rejects SVG/corrupt/ne
   const migrated = migrateSave(v1);
   assert.equal(migrated.ok, true);
   assert.equal(migrated.migrated, true);
-  assert.equal(migrated.state.v, 2);
+  assert.equal(migrated.state.v, 3);
   assert.equal(migrated.state.factions.yuan.affinity, 58);
   assert.deepEqual(migrated.state.crisis, { on: 'refugee', n: 460 });
   assert.equal(migrated.state.local.villages.length, 5);
+
+  // Migrate v2 save cleanly to v3
+  const v2 = JSON.parse(serializeSave(createInitialState(8)));
+  v2.v = 2;
+  delete v2.home.name;
+  delete v2.player.origin;
+  delete v2.player.stats;
+  delete v2.sandbox;
+  const migrated2 = migrateSave(v2);
+  assert.equal(migrated2.ok, true);
+  assert.equal(migrated2.state.v, 3);
+  assert.ok(migrated2.state.home.name);
+  assert.ok(migrated2.state.player.stats);
+  assert.ok(migrated2.state.sandbox);
 });
 
 // ==================== Task 2 Tests ====================
@@ -297,7 +314,11 @@ test('Task 2: Year 1 per-season harvest (Spring/Summer/Autumn, Winter=0) runs in
       }
 
       if (!S.home.dry || buildCanal) {
-        assert.equal(annualHarvest, Math.round(3300 * (1 - C.seed)), `seed=${seed} 3-season sum matches annual capacity`);
+        assert.equal(
+          annualHarvest,
+          Math.round(3300 * (1 - C.seed) * C.yieldScale),
+          `seed=${seed} 3-season sum matches annual capacity`,
+        );
       }
     }
   }
@@ -360,12 +381,12 @@ test('Task 2: canal coverage formula, build/cancel, trade modifiers & wood/iron 
   S.home.built.canal = 1;
   S.home.land = 6000;
   S.home.hands = 500;
-  S.home.jobs.farm = 400; // 400 * 15 = 6000 mu worked
+  S.home.jobs.farm = 400; // 400 * 20 >= 6000 mu tended
   assert.equal(canalCoverage(S), 4200);
   assert.equal(uncoveredLand(S), 1800);
   const rep = resolveSeasonEconomy(S);
   const expectedCare = 1 - 0.2 * (1800 / 6000);
-  const seasonalFactor = (1 - C.seed) / 3;
+  const seasonalFactor = (1 - C.seed) * C.seasonHarvestShare[1] * C.yieldScale;
   assert.ok(Math.abs(S.home.care - expectedCare) < 1e-9);
   assert.equal(rep.drought, Math.round(1800 * seasonalFactor * 0.2));
   assert.equal(rep.saved, Math.round(4200 * seasonalFactor * 0.2));
@@ -549,13 +570,16 @@ test('Task 3: Year 2 fort buildings, troop equipment upgrade, hire, and negative
   assert.equal(S.home.built.barracks, 1);
   assert.equal(S.home.cap, 3500);
 
-  // Post-food wage shortfall -> soldiers return to farming
+  // Post-food wage shortfall -> soldiers return to farming, keeping armory weapons intact
+  const armsBeforeQuit = S.home.arms;
   resolvePostFoodEconomy(S, rep);
   assert.equal(S.home.silver, 0);
-  const expectedQuit = Math.round((15 / 0.25) * 0.5); // 30 men
+  const wageDue = Math.max(0, 140 - FORT.wageFree) * FORT.wage;
+  const expectedQuit = Math.round(((wageDue - 5) / FORT.wage) * 0.5);
   assert.equal(rep.unpaid, expectedQuit);
   assert.equal(S.stats.unpaid, expectedQuit);
   assert.equal(S.home.men, 140 - expectedQuit);
+  assert.equal(S.home.arms, armsBeforeQuit, 'quitting soldiers leave weapons in armory');
   assert.equal(S.log.some(l => l.k === 'unpaid' && l.v.n === expectedQuit), true);
 
   // Equipment upgrades with >=60% arms + barracks
@@ -744,7 +768,7 @@ test('Task 3: two-envoys all modes (one 1x, both 0.6x, none 1.6x, half 1.3x), gu
     return S;
   }
 
-  // Case 1: One side paid full (yuan) -> 1.0x, +40 help (yuan affinity 70 >= 65), rebel attacks
+  // Case 1: One side paid full (yuan) -> 1.0x, +help (yuan affinity 70 >= helpAt), rebel attacks
   const S1 = makeFortState();
   assert.equal(S1.crisis.rice, 300);
   assert.equal(S1.crisis.men, 70);
@@ -753,12 +777,12 @@ test('Task 3: two-envoys all modes (one 1x, both 0.6x, none 1.6x, half 1.3x), gu
   assert.equal(evOne.scale, 1);
   assert.equal(evOne.attacker, 'rebel');
   assert.equal(evOne.gaveTo, 'yuan');
-  assert.equal(evOne.helpMen, 40);
+  assert.equal(evOne.helpMen, FORT.close.help);
 
   const resOne = resolveTwoEnvoys(S1, { yuanRice: 300, yuanMen: 70, rebelRice: 0, rebelMen: 0 }, Engine);
   assert.equal(totalVillageGuards(S1), 0, 'all village guards must be recalled (guard=0)');
   assert.equal(S1.home.store, 700);
-  assert.equal(S1.home.men, 200 - 70 + 40);
+  assert.equal(S1.home.men, 200 - 70 + FORT.close.help);
   assert.equal(S1.stats.helped, true);
   assert.equal(resOne.spec.field, 'rampart');
   // Lose close battle -> loses half store, smallest pop village (mkt 300 < bai 420), sets lord='rebel', does NOT set over
@@ -780,11 +804,11 @@ test('Task 3: two-envoys all modes (one 1x, both 0.6x, none 1.6x, half 1.3x), gu
   assert.equal(S1b.diplomacy.lord, 'rebel');
   assert.equal(S1b.log[S1b.log.length - 1].k, 'close-lost-bare');
 
-  // Case 2: Both sides paid full -> 0.6x, no help, both affinities capped at 55, lower affinity (rebel 40 < yuan 70) attacks
+  // Case 2: Both sides paid full -> bothPaidScale, no help, both affinities capped at 55, lower affinity (rebel 40 < yuan 70) attacks
   const S2 = makeFortState();
   const evBoth = evaluateTwoEnvoys(S2, { yuanRice: 300, yuanMen: 70, rebelRice: 300, rebelMen: 70 });
   assert.equal(evBoth.mode, 'both');
-  assert.equal(evBoth.scale, 0.6);
+  assert.equal(evBoth.scale, FORT.close.bothPaidScale);
   assert.equal(evBoth.helpMen, 0);
   assert.equal(evBoth.attacker, 'rebel');
   const resBoth = resolveTwoEnvoys(S2, { yuanRice: 300, yuanMen: 70, rebelRice: 300, rebelMen: 70 }, Engine);
@@ -802,7 +826,7 @@ test('Task 3: two-envoys all modes (one 1x, both 0.6x, none 1.6x, half 1.3x), gu
   assert.equal(evNone.mode, 'none');
   assert.ok(Math.abs(evNone.scale - 1.6) < 1e-9, `expected 1.6x, got ${evNone.scale}`);
   assert.equal(evNone.helpMen, 0);
-  const expectedFoeNone = Math.round((300 + (2400 + 200) * 0.028) * 1.6);
+  const expectedFoeNone = Math.round((FORT.close.foe + (2400 + 200) * FORT.close.rich) * 1.6);
   assert.equal(evNone.foeTotal, expectedFoeNone);
   const resNone = resolveTwoEnvoys(S3, { yuanRice: 0, yuanMen: 0, rebelRice: 0, rebelMen: 0 }, Engine);
   settleBattle(S3, resNone.spec, { win: true, us: [{ dead: 20 }], foe: [{ dead: 100 }], captured: 0 });
@@ -1328,6 +1352,96 @@ test('Task 5: all 12 events needs/apply/fallback + matters + all content keys fo
     assert.ok(line.length > 0, `Missing act1-extra key ${k}`);
     assert.equal(/\{\w+\}|undefined/.test(line), false, `Bad placeholder in ${k}: ${line}`);
   }
+});
+
+test('v3: player character origins, stat XP leveling, aging, battle scars, and r2/r3 rank perks', () => {
+  const Sguard = createInitialState(11, { origin: 'guard', playerName: 'จ้าวเฟิง', homeName: 'ด่านหงษ์' });
+  assert.equal(Sguard.player.name, 'จ้าวเฟิง');
+  assert.equal(Sguard.home.name, 'ด่านหงษ์');
+  assert.equal(Sguard.player.origin, 'guard');
+  assert.equal(Sguard.player.stats.war, 4);
+  assert.equal(Sguard.home.arms, 12);
+
+  const Smerch = createInitialState(11, { origin: 'merchant' });
+  assert.equal(Smerch.home.silver, 140 + 60);
+  assert.ok(EngineAPI.price(Smerch, 'rice', true) > EngineAPI.price(createInitialState(11), 'rice', true));
+  assert.ok(EngineAPI.price(Smerch, 'rice', false) < EngineAPI.price(createInitialState(11), 'rice', false));
+
+  // XP leveling
+  const leveled = EngineAPI.addPlayerXp(Sguard, 'admin', 4);
+  assert.equal(leveled, true);
+  assert.equal(Sguard.player.stats.admin, 3);
+
+  // r2 Winter +1 order & 15% village aid discount
+  Sguard.player.rank = 'r2';
+  Sguard.year = 1352;
+  Sguard.q = 3;
+  Sguard.done = 7;
+  EngineAPI.startSeason(Sguard);
+  assert.equal(Sguard.home.ordersMax, 5, 'r2 gets +1 order in Winter');
+  assert.equal(EngineAPI.aidCost(Sguard), Math.round(FORT.aid * 0.85));
+
+  // r3 County promotion
+  Sguard.tier = 2;
+  Sguard.year = 1354;
+  Sguard.q = 0;
+  Sguard.home.orders = 4;
+  Sguard.home.civ = 2700;
+  Sguard.home.men = 200;
+  Sguard.home.fame = 70;
+  for (let i = 0; i < 3; i++) Sguard.local.villages[i].in = true;
+  assert.equal(EngineAPI.canPromoteToCounty(Sguard), true);
+  assert.equal(EngineAPI.promoteToCounty(Sguard), '');
+  assert.equal(Sguard.player.rank, 'r3');
+  assert.equal(Sguard.tier, 3);
+  assert.equal(Sguard.home.ordersMax, FORT.countyOrders);
+  assert.equal(EngineAPI.playerLookForContext(Sguard, true), 'war2');
+});
+
+test('v3: stripOfficer cap persists, moveOfficer gives +10 village guard, labor persists across seasons, and campCleared gates bandit-hunter', () => {
+  const S = createInitialState(33);
+  S.year = 1352;
+  S.q = 0;
+  S.home.men = 140;
+  S.home.orders = 4;
+  S.home.ordersMax = 4;
+
+  // Officer spawns & stripOfficer sets persistent menCap
+  const off = EngineAPI.checkFirstOfficer(S);
+  assert.ok(off);
+  assert.equal(EngineAPI.stripOfficer(S, off.id, 30), '');
+  assert.equal(off.men, 30);
+  assert.equal(off.menCap, 30);
+  EngineAPI.stepOfficersSeason(S);
+  assert.equal(off.men, 30, 'menCap must persist across stepOfficersSeason');
+
+  // Move officer to joined village gives +10 effective guard
+  const bai = getVillage(S, 'bai');
+  bai.in = true;
+  bai.guard = 0;
+  assert.equal(EngineAPI.villageEffectiveGuard(S, bai), 0);
+  assert.equal(EngineAPI.moveOfficer(S, off.id, 'bai'), '');
+  assert.equal(EngineAPI.villageOfficerBonus(S, 'bai'), 10);
+  assert.equal(EngineAPI.villageEffectiveGuard(S, bai), 10);
+
+  // Labor allocation persists across startSeason (not wiped to 0!)
+  const L = createInitialState(44);
+  L.done = 1;
+  L.q = 1;
+  L.home.jobs.farm = 165;
+  EngineAPI.setJob(L, 'forest', 40);
+  EngineAPI.setJob(L, 'craft', 20);
+  EngineAPI.startSeason(L);
+  assert.equal(L.home.jobs.forest, 40, 'forest allocation should persist into new season');
+  assert.equal(L.home.jobs.craft, 20, 'craft allocation should persist into new season');
+
+  // bandit-hunter requires campCleared, not just any defensive battle win
+  const B = createInitialState(55);
+  B.stats.won = 1;
+  B.local.campCleared = false;
+  assert.equal(EngineAPI.titles(B).includes('bandit-hunter'), false);
+  B.local.campCleared = true;
+  assert.equal(EngineAPI.titles(B).includes('bandit-hunter'), true);
 });
 
 

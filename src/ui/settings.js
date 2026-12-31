@@ -13,13 +13,13 @@ function getVol() {
 }
 
 function formatSavedTime(ts) {
-  if (!ts) return 'ระบบบันทึกอัตโนมัติทุกการกระทำ';
+  if (!ts) return 'บันทึกไว้อัตโนมัติ';
   try {
     const d = new Date(ts);
     const pad = n => String(n).padStart(2, '0');
-    return `บันทึกล่าสุดเวลา ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} น.`;
+    return `บันทึกล่าสุด ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} น.`;
   } catch {
-    return 'บันทึกเรียบร้อยแล้ว';
+    return 'บันทึกแล้ว';
   }
 }
 

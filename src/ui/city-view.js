@@ -72,7 +72,7 @@ export function renderCityScene(S) {
     add.push([88, 318, 'smoke'], [190, 330, 'smoke']);
   }
 
-  const cityTier = S.tier >= 2 ? 2 : 1;
+  const cityTier = S.tier >= 3 || S.player?.rank === 'r3' ? 3 : S.tier >= 2 ? 2 : 1;
   const wallState =
     b.fence || b.earthwall
       ? 'done'
@@ -118,12 +118,11 @@ export function renderCityView(S, bundle) {
   const flagId = S.diplomacy.lord || 'us';
   const joinedCount = S.local.villages.filter(v => v.in).length;
   const openCount = S.local.villages.filter(v => v.in && v.guard < 1).length;
+  const tierName = S.tier >= 3 || S.player?.rank === 'r3' ? 'เขตอำเภอ' : S.tier >= 2 ? 'ป้อม' : 'หมู่บ้าน';
   const stageBadge =
     S.year >= 1352
-      ? `${S.tier >= 2 ? 'ป้อม' : 'หมู่บ้าน'} · เข้าร่วม ${joinedCount}/5${openCount ? ` · โล่ง ${openCount}` : ''}`
-      : S.tier >= 2
-        ? 'ป้อม'
-        : 'หมู่บ้าน';
+      ? `${tierName} · หมู่บ้าน ${joinedCount}/5${openCount ? ` · โล่ง ${openCount}` : ''}`
+      : tierName;
   return `
     <div class="city-area">
       <div class="city-flag" aria-hidden="true">
@@ -147,7 +146,8 @@ export function syncSeasonMusic(S, opts = {}) {
     globalThis.Sound.music('title');
     return;
   }
-  if (S.stats?.over || S.done >= FORT.act1Seasons) {
+  const atMilestoneStop = S.done >= FORT.act1Seasons && !S.sandbox?.continued;
+  if (S.stats?.over || atMilestoneStop) {
     const won = !S.stats?.over && Boolean(S.stats?.closeWin);
     globalThis.Sound.music(won ? 'glory' : 'sorrow');
     return;

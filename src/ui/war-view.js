@@ -1,7 +1,7 @@
-// หน้าศึกสามแนว สองช่วง (War.Stage + War.Engine) พร้อมเซฟ activeBattle.engine หลังจบทุกยก (ข้อ ฉ)
+// หน้าศึกสามแนว สองช่วง (War.Stage + War.Engine) พร้อมเซฟสถานะหลังจบทุกยกและแสดงตัวละครผู้เล่นในชุดศึก
 
 import * as E from '../engine/index.js';
-import { icon, prefersReducedMotion } from './assets.js';
+import { icon, playerPortrait, prefersReducedMotion } from './assets.js';
 
 const LANE_NAMES = ['ซ้าย', 'กลาง', 'ขวา'];
 const ORDERS = {
@@ -17,7 +17,7 @@ function battleTitle(ab) {
   if (ab.where === 'camp') return 'บุกรังโจรบนเขา';
   if (ab.where === 'village') return `บุกยึด ${E.villageName(ab.targetVillageId)}`;
   if (ab.where === 'forage') return `ต้านกองหาเสบียงฝ่าย${who}`;
-  if (ab.where === 'close') return `ศึกปิดองก์ 1 · ต้านทัพฝ่าย${who}`;
+  if (ab.where === 'close') return `ศึกใหญ่ปลายปี 1353 · ต้านทัพฝ่าย${who}`;
   if (ab.where === 'arrest') return 'จับกุมนายทัพที่ขัดขืน';
   if (ab.targetVillageId) return `โจรบุก ${E.villageName(ab.targetVillageId)}`;
   return 'โจรลงมาปล้น';
@@ -34,10 +34,22 @@ function liveMen(engine, side) {
   return (engine?.sq?.[side] || []).filter(q => !q.out && q.men > 0).reduce((a, q) => a + q.men, 0);
 }
 
+function liveMenInLane(engine, side, lane) {
+  return (engine?.sq?.[side] || [])
+    .filter(q => !q.out && q.men > 0 && q.lane === lane)
+    .reduce((a, q) => a + q.men, 0);
+}
+
 function avgMorale(engine, side) {
   const squads = (engine?.sq?.[side] || []).filter(q => !q.out && q.men > 0);
   if (!squads.length) return 0;
   return Math.round(squads.reduce((a, q) => a + q.mor, 0) / squads.length);
+}
+
+function phase2OrderFor(cmd) {
+  if (cmd === 'crush') return ['charge', 'charge', 'charge'];
+  if (cmd === 'volley') return ['shoot', 'shoot', 'shoot'];
+  return ['hold', 'hold', 'hold'];
 }
 
 export function attachWarView(app) {
@@ -106,7 +118,7 @@ export function attachWarView(app) {
           ).join('')}
         </div>
         <button type="button" class="g-btn danger full-btn" id="btn-war-start" style="margin-top:8px">ลั่นกลองเปิดศึก</button>
-        <p style="text-align:center;font-size:13.5px;margin:4px 0 0">บุกชนะยิง · ยิงชนะตั้งรับ · ตั้งรับชนะบุก</p>
+        <p style="text-align:center;font-size:13px;margin:4px 0 0;color:var(--ink-soft)">บุกชนะยิง · ยิงชนะตั้งรับ · ตั้งรับชนะบุก</p>
       `;
     }
 
@@ -123,15 +135,30 @@ export function attachWarView(app) {
     }
 
     if (ab.ph === 2) {
+      const midMen = liveMenInLane(eng, 0, 1);
       return `
         ${statusLine}
-        <p style="text-align:center;margin:2px 0 6px"><b>แนวปะทะกันแล้ว (จบยกที่ ${eng.round}) — เลือกคำสั่งปิดศึก</b></p>
+        <p style="text-align:center;margin:2px 0 6px"><b>แนวปะทะกันแล้ว (จบยกที่ ${eng.round}) — สั่งการปิดศึก</b></p>
         <div class="four-cmds">
-          <button type="button" class="g-btn danger" data-war-p2="crush">ขยี้<small>บุกทุกแนว จบเร็ว</small></button>
-          <button type="button" class="g-btn" data-war-p2="keep">คุมแนว<small>ตั้งรับทุกแนว รักษาคน</small></button>
-          <button type="button" class="g-btn gold" data-war-p2="feint">ล่อเข้ากลาง<small>ศัตรูบุกเจ็บหนัก</small></button>
-          <button type="button" class="g-btn paper" data-war-p2="flee">ถอยทัพ<small>แพ้ศึกแต่รักษาคนไว้</small></button>
+          <button type="button" class="g-btn danger" data-war-p2="crush">ขยี้<small>บุกทุกแนว</small></button>
+          <button type="button" class="g-btn" data-war-p2="keep">คุมแนว<small>ตั้งรับทุกแนว</small></button>
+          <button type="button" class="g-btn" data-war-p2="volley">ระดมยิง<small>ยิงทุกแนว (ข่มตั้งรับ)</small></button>
+          <button type="button" class="g-btn gold" data-war-p2="feint"${midMen < 1 ? ' disabled title="ไม่มีทหารในแนวกลาง"' : ''}>ล่อเข้ากลาง<small>${midMen < 1 ? 'แนวกลางว่าง' : 'ศัตรูบุกเจ็บหนัก'}</small></button>
         </div>
+        <button type="button" class="g-btn paper full-btn" data-war-p2="flee" style="margin-top:6px">ถอยทัพ (ยอมแพ้เพื่อรักษาคนไว้)</button>
+      `;
+    }
+
+    // ph === 2.5: กำลังรันช่วงปิดศึก (กันรีโหลดแล้วเลือกคำสั่งใหม่ซ้ำ)
+    if (ab.ph === 2.5) {
+      return `
+        ${statusLine}
+        <p style="text-align:center;font-weight:700">กำลังโรมรันช่วงปิดศึก (ยกที่ ${eng.round})</p>
+        ${
+          !busy && !eng.over
+            ? `<button type="button" class="g-btn danger full-btn" id="btn-war-resume-p2">สู้ต่อจากยกที่ ${eng.round}</button>`
+            : ''
+        }
       `;
     }
 
@@ -153,7 +180,7 @@ export function attachWarView(app) {
           ${res.captured ? `<li>เชลยยอมแพ้ <b>${N(res.captured)} คน</b></li>` : ''}
         </ul>
       </div>
-      <button type="button" class="g-btn full-btn" id="btn-war-finish">รับทราบผลศึกและดำเนินการต่อ</button>
+      <button type="button" class="g-btn full-btn" id="btn-war-finish">รับทราบผลศึก</button>
     `;
   }
 
@@ -162,10 +189,14 @@ export function attachWarView(app) {
     const fieldName = globalThis.War.Engine.FIELD[ab.field]?.th || ab.field;
     const queueNote =
       a.S.pendingBattles?.length > 0 ? ` · เหลืออีก ${a.S.pendingBattles.length} กอง` : '';
+    const portraitSvg = playerPortrait(a.S, ab.ph === 3 ? (ab.engine.over?.win ? 'happy' : 'angry') : 'angry', {
+      inBattle: true,
+    });
 
     return `
       <div class="war-screen" id="war-screen" data-ph="${ab.ph}" data-round="${ab.engine.round}">
         <div class="war-head">
+          <div class="war-hero-face" aria-hidden="true">${portraitSvg}</div>
           <div class="war-head-info">
             <b>${battleTitle(ab)}</b>
             <span>${fieldName}${queueNote}</span>
@@ -240,8 +271,6 @@ export function attachWarView(app) {
     for (let i = 0; i < maxSteps && !ab.engine.over; i++) {
       a.playSfx(i ? 'melee' : 'drumroll');
       ab.engine = Engine.round(ab.engine, ord, i === 0 ? trick : null);
-      if (ab.engine.over) ab.ph = 3;
-      // ข้อ ฉ: เซฟสถานะ War.Engine ลง localStorage หลังจบทุกยกทันที!
       a.save();
       refreshWarControls(a);
 
@@ -290,7 +319,6 @@ export function attachWarView(app) {
           ab.men[lane] -= take;
           ab.men[others[0]] += take;
         }
-        // สร้าง engine ใหม่เฉพาะตอนจัดทัพ (round === 0) พร้อมคง foe & seed เดิมเป๊ะ
         const foeArr = ab.engine.sq[1].map(q => [q.u, q.start, q.lane, q.row, q.vet]);
         ab.engine = globalThis.War.Engine.start({
           army: E.army(S, ab.men),
@@ -345,6 +373,7 @@ export function attachWarView(app) {
           if (ab.ph === 3) {
             a.playSfx(ab.engine.over.win ? 'win' : 'lose');
           }
+          busy = false;
           refreshWarControls(a);
         } finally {
           busy = false;
@@ -353,9 +382,9 @@ export function attachWarView(app) {
       return true;
     }
 
-    // คำสั่งช่วงสอง 4 อย่าง (ขยี้ / คุมแนว / ล่อเข้ากลาง / ถอย)
-    if (btn.dataset.warP2 && ab.ph === 2) {
-      const cmd = btn.dataset.warP2;
+    // คำสั่งช่วงสอง (ขยี้ / คุมแนว / ระดมยิง / ล่อเข้ากลาง / ถอย) + ล็อก ph = 2.5 กันรีโหลดเปลี่ยนแผน
+    if ((btn.dataset.warP2 && ab.ph === 2) || (btn.id === 'btn-war-resume-p2' && ab.ph === 2.5)) {
+      const cmd = btn.dataset.warP2 || ab.p2Cmd || 'keep';
       busy = true;
       (async () => {
         try {
@@ -365,18 +394,26 @@ export function attachWarView(app) {
             ab.engine = globalThis.War.Engine.flee(ab.engine);
             ab.ph = 3;
             a.save();
+            busy = false;
             refreshWarControls(a);
             syncStage(a);
             return;
           }
-          const ord = cmd === 'crush' ? ['charge', 'charge', 'charge'] : ['hold', 'hold', 'hold'];
-          const trick = cmd === 'feint' ? { k: 'feint', lane: 1 } : null;
+          const isResume = ab.ph === 2.5;
+          ab.ph = 2.5;
+          ab.p2Cmd = cmd;
+          a.save();
+          refreshWarControls(a);
+
+          const ord = phase2OrderFor(cmd);
+          const trick = !isResume && cmd === 'feint' ? { k: 'feint', lane: 1 } : null;
           const leftRounds = Math.max(1, ab.engine.max - ab.engine.round);
           const ok = await runRounds(a, leftRounds, ord, trick);
           if (!ok) return;
           ab.ph = 3;
           a.save();
           a.playSfx(ab.engine.over?.win ? 'win' : 'lose');
+          busy = false;
           refreshWarControls(a);
         } finally {
           busy = false;

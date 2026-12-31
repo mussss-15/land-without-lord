@@ -2,7 +2,7 @@
 
 import * as E from '../engine/index.js';
 import { formatEntry, formatLogLine, getSeasonNews } from '../content/loader.js';
-import { icon, npcPortrait } from './assets.js';
+import { icon, npcPortrait, playerPortrait, rankTitle } from './assets.js';
 import { PIN_MAP } from './city-view.js';
 
 const N = x => Math.round(x).toLocaleString('en');
@@ -155,23 +155,16 @@ function renderEcoTab(app) {
           ),
         )
         .join('')}
-      <details class="help-box">
-        <summary>คู่มือย่อ: ระบบข้าว แรงงาน และวิธีเลี้ยงทหาร</summary>
-        <ul>
-          <li><b>ข้าว 2 กอง:</b> <b>ข้าวชาวบ้าน</b> เลี้ยงราษฎร (0.25 สือ/คน/เดือน) · <b>ข้าวยุ้งหลวง</b> (ตัวเลขแถบบน) เลี้ยงทหารประจำ (0.375 สือ/คน/เดือน) ใช้ส่งส่วย และใช้แจกชาวบ้าน</li>
-          <li><b>เก็บเกี่ยวทุกฤดูเพาะปลูก:</b> กอง <b>ทำนา</b> (แรงงานชาวบ้าน ไม่ใช่ทหาร) ได้ข้าวเข้าคลังทุกสิ้นฤดู <b>ใบไม้ผลิ / ร้อน / ใบไม้ร่วง</b> โดยส่วน <b>ภาษีนา</b> เข้า <b>ยุ้งหลวง</b> ที่เหลือเข้า <b>ข้าวชาวบ้าน</b> · <b>ฤดูหนาว</b> ทำนาไม่ได้ ต้องตุนข้าวและฟืนไว้ล่วงหน้า</li>
-          <li><b>ซื้อขายที่ตลาด:</b> เลื่อนแรงงาน <b>หาบขน</b> ขึ้นก่อน แล้วไปแท็บ <b>ตลาด</b> เพื่อซื้อข้าวเข้ายุ้งหลวงทันที หรือขายข้าว/ไม้/เหล็กแลกเงินได้</li>
-          <li><b>ป่าไม้ &amp; ช่าง:</b> <b>ป่าไม้</b> ตัดไม้ไว้สร้างอาคาร ขายแลกเงิน และเป็น <b>ฟืนหน้าหนาว</b> (คนละ 2 ท่อน) · <b>ช่าง</b> หาเงินและตีอาวุธเมื่อสร้างเตาตีเหล็กแล้ว</li>
-        </ul>
-      </details>
+      <p class="hint-line">งานทำนาเก็บเกี่ยวทั้ง 3 ฤดูเพาะปลูก · ป่าไม้ตัดฟืนไว้รับหน้าหนาว (คนละ ${E.C.firewood} ท่อน) · ช่างหาเงินและตีอาวุธเมื่อมีเตาตีเหล็ก</p>
     `;
   } else if (sub === 'rice') {
     const seasonalTaxFlee = S.year >= 1352 && S.q < 3 ? Math.round((S.home.civ * E.FORT.taxFlee[S.home.tax]) / 3) : 0;
+    const reliefDisabled = maxStore < 1 || (app.draft.relief || 0) < 1 || S.home.orders < 1 ? ' disabled' : '';
     bodyHtml = `
       <div id="sec-cal" data-live="cal"></div>
 
       <h3 id="sec-tax">ภาษีนา (หักเข้ายุ้งหลวงทุกฤดูเพาะปลูก)</h3>
-      <div class="seg">
+      <div class="seg seg-5">
         ${E.C.taxNames
           .map(
             (name, idx) =>
@@ -183,7 +176,7 @@ function renderEcoTab(app) {
 
       <h3 id="sec-relief">แจกข้าวจากยุ้งหลวงให้ชาวบ้าน</h3>
       ${sliderHtml('sl-relief', maxStore, app.draft.relief, 'จำนวนที่จะแจก', 'relief')}
-      <button type="button" class="g-btn full-btn" id="btn-do-relief"${maxStore < 1 ? ' disabled' : disOrder}>${oneOrderLabel('แจกข้าวชาวบ้าน')}</button>
+      <button type="button" class="g-btn full-btn" id="btn-do-relief"${reliefDisabled}>${oneOrderLabel('แจกข้าวชาวบ้าน')}</button>
     `;
   } else {
     const itemNames = { rice: 'ข้าว', wood: 'ไม้', iron: 'เหล็ก' };
@@ -194,6 +187,7 @@ function renderEcoTab(app) {
         : !isSell && S.world.modifiers.saltShortage
           ? ' (ทางเกลือขาดทำให้ของตลาดแพงขึ้น 10%)'
           : '';
+    const tradeDisabled = maxTrade < 1 || (app.draft.amt || 0) < 1 || S.home.orders < 1 ? ' disabled' : '';
     bodyHtml = `
       <h3 id="sec-trade">ตลาดอำเภอ</h3>
       <p>ราคา${isSell ? 'ขาย' : 'ซื้อ'}${itemNames[dealKey]}ฤดูนี้ ${unitPrice.toFixed(3).replace(/0$/, '')} ตำลึง/${UNITS[dealKey]}${priceNote} · <b>ข้าวที่ซื้อจะเข้ายุ้งหลวงทันที</b></p>
@@ -221,7 +215,7 @@ function renderEcoTab(app) {
       </div>
       ${sliderHtml('sl-amt', maxTrade, app.draft.amt, 'จำนวนซื้อขาย', 'trade')}
       ${maxTrade < 1 ? '<p class="warn">เลื่อนแถบ "คนหาบขน" ด้านบนขึ้นก่อน หรือตรวจเงิน/ของในคลัง</p>' : ''}
-      <button type="button" class="g-btn full-btn" id="btn-do-trade"${maxTrade < 1 ? ' disabled' : disOrder}>${oneOrderLabel('ส่งคนไปตลาด')}</button>
+      <button type="button" class="g-btn full-btn" id="btn-do-trade"${tradeDisabled}>${oneOrderLabel('ส่งคนไปตลาด')}</button>
     `;
   }
 
@@ -240,18 +234,11 @@ function renderDevTab(app) {
     if (k === 'huts' && !S.home.tents && !S.home.queue.some(x => x.k === 'huts')) return false;
     return true;
   });
+  const placeType = S.tier >= 3 ? 'อำเภอ' : S.tier >= 2 ? 'ป้อม' : 'หมู่บ้าน';
 
   return `
-    <h2>พัฒนา${S.tier >= 2 ? 'ป้อม' : 'หมู่บ้าน'}</h2>
-    <p>จ่ายไม้และเหล็กตอนสั่ง ใช้คนก่อสร้างจนเสร็จ ถ้าคนไม่พอจะยกไปทำต่อฤดูหน้า</p>
-    <details class="help-box" style="margin-bottom:8px">
-      <summary>คู่มือย่อ: การก่อสร้าง ฟืนหน้าหนาว และยุ้งฉาง</summary>
-      <ul>
-        <li><b>การสร้าง:</b> หักไม้และเหล็กทันทีเมื่อกดสั่ง (ยกเลิกในฤดูเดียวกันได้คืนครบ) และต้องจัดแรงงานแถบ <b>คนก่อสร้าง</b> มาช่วยลงแรง งานจะเดินตามจำนวนคนก่อสร้างที่ตั้งไว้</li>
-        <li><b>ไม้และฟืน:</b> หาไม้ได้จากกอง <b>ป่าไม้</b> (หรือซื้อที่ตลาด) · <b>ฤดูหนาว</b>ต้องใช้ฟืนให้ความอบอุ่น ควรเก็บไม้สำรองไว้ก่อนถึงฤดูหนาว</li>
-        <li><b>ยุ้งฉาง:</b> เก็บข้าวยุ้งหลวงได้ตามความจุ หากเก็บเกินตอนเก็บเกี่ยว ส่วนที่ล้นจะเสียหายครึ่งหนึ่ง</li>
-      </ul>
-    </details>
+    <h2>พัฒนา${placeType}</h2>
+    <p class="hint-line">จ่ายไม้และเหล็กเมื่อสั่งสร้าง แล้วยกคนก่อสร้างมาลงแรง (ยกเลิกในฤดูเดียวกันได้คืนครบ)</p>
     ${sliderHtml(
       'j-build',
       S.home.hands,
@@ -291,7 +278,7 @@ function renderDevTab(app) {
                           : `<span style="text-align:center">เหลือ ${N(q.need - q.did)} คน</span>`
                       }
                     </div>`
-                  : `<button type="button" class="g-btn" data-build="${k}"${err ? ' disabled' : ''}>${err || 'สั่งสร้าง'}</button>`
+                  : `<button type="button" class="g-btn" data-build="${k}"${err ? ' disabled' : ''}>${err || oneOrderLabel('สั่งสร้าง')}</button>`
             }
           </div>
         `;
@@ -326,14 +313,17 @@ function renderVillagesSection(app) {
   const S = app.S;
   if (S.year < 1352) return '';
   const joined = S.local.villages.filter(v => v.in);
-  const openList = joined.filter(v => v.guard < 1);
+  const openList = joined.filter(v => E.villageEffectiveGuard(S, v) < 1);
   const baseMen = E.homeMen(S);
+  const aidRiceCost = E.aidCost(S);
 
   const cardsHtml = S.local.villages
     .map(v => {
       const isSelected = app.selectedVillage === v.id;
-      const isUnguarded = v.in && v.guard < 1;
-      const isRestless = v.in && v.bySword > 0 && v.guard < E.FORT.forceGuard;
+      const offBonus = E.villageOfficerBonus(S, v.id);
+      const effGuard = E.villageEffectiveGuard(S, v);
+      const isUnguarded = v.in && effGuard < 1;
+      const isRestless = v.in && v.bySword > 0 && effGuard < E.FORT.forceGuard;
       const cardCls = ['vill-card', isSelected ? 'selected' : '', isUnguarded || isRestless ? 'unguarded' : '']
         .filter(Boolean)
         .join(' ');
@@ -342,14 +332,16 @@ function renderVillagesSection(app) {
       const badges = [];
       if (v.in) {
         badges.push('<span class="badge us">เข้าร่วมแล้ว</span>');
-        if (v.guard < 1) {
+        if (effGuard < 1) {
           badges.push('<span class="badge warn">โล่ง! ไม่มีทหารเฝ้า</span>');
+        } else if (offBonus > 0) {
+          badges.push(`<span class="badge us">เฝ้า ${N(v.guard)} + นายทัพ ${N(offBonus)}</span>`);
         } else {
           badges.push(`<span class="badge">เฝ้าอยู่ ${N(v.guard)} คน</span>`);
         }
         if (v.bySword > 0) {
           badges.push(
-            `<span class="badge warn">ยึดด้วยกำลัง · เหลือ ${remSword} ฤดู${v.guard < E.FORT.forceGuard ? ` (ต้องเฝ้า ≥ ${E.FORT.forceGuard})` : ''}</span>`,
+            `<span class="badge warn">ยึดด้วยกำลัง · เหลือ ${remSword} ฤดู${effGuard < E.FORT.forceGuard ? ` (ต้องเฝ้า ≥ ${E.FORT.forceGuard})` : ''}</span>`,
           );
         }
       } else {
@@ -391,7 +383,7 @@ function renderVillagesSection(app) {
                 ? `<button type="button" class="g-btn paper" data-vill-recall="${v.id}">เรียกทหาร ${N(v.guard)} คนกลับ<small>ฟรี</small></button>`
                 : `<button type="button" class="g-btn" data-vill-protect="${v.id}"${protErr ? ' disabled' : ''}>${protErr || `ส่งทหารเฝ้า ${E.FORT.guard} คน`}${protErr ? '' : '<small>ใช้ 1 คำสั่ง</small>'}</button>`
             }
-            <button type="button" class="g-btn gold" data-vill-aid="${v.id}"${aidErr ? ' disabled' : ''}>${aidErr || `แจกข้าว ${E.FORT.aid} สือ`}${aidErr ? '' : '<small>ใช้ 1 คำสั่ง</small>'}</button>
+            <button type="button" class="g-btn gold" data-vill-aid="${v.id}"${aidErr ? ' disabled' : ''}>${aidErr || `แจกข้าว ${aidRiceCost} สือ`}${aidErr ? '' : '<small>ใช้ 1 คำสั่ง</small>'}</button>
             <button type="button" class="g-btn danger" data-vill-force="${v.id}"${forceErr ? ' disabled' : ''}>${forceErr || 'ยกทัพยึด'}${forceErr ? '' : '<small>ใช้ 1 คำสั่ง</small>'}</button>
           </div>
         `;
@@ -406,13 +398,13 @@ function renderVillagesSection(app) {
             `กำลังเฝ้าหมู่บ้าน (ฟรี)`,
             `vg-${v.id}`,
           )}
-          <div class="seg" style="margin-top:4px">
+          <div class="seg seg-3" style="margin-top:4px">
             <button type="button" data-vill-guard="${v.id},0" aria-pressed="${v.guard === 0}">ถอน (0)</button>
             <button type="button" data-vill-guard="${v.id},${E.FORT.guard}" aria-pressed="${v.guard === E.FORT.guard}"${maxGuard < E.FORT.guard ? ' disabled' : ''}>เฝ้า ${E.FORT.guard}</button>
             <button type="button" data-vill-guard="${v.id},${quickMid}" aria-pressed="${v.guard === quickMid}"${maxGuard < quickMid ? ' disabled' : ''}>${v.bySword > 0 ? `คุมแน่น ${quickMid}` : `เฝ้า ${quickMid}`}</button>
           </div>
           ${isUnguarded ? '<p class="warn" style="margin:4px 0 0">หมู่บ้านนี้ไม่มีทหารเฝ้า โจรและกองหาเสบียงจะเล็งที่นี่ก่อน</p>' : ''}
-          ${isRestless ? `<p class="warn" style="margin:4px 0 0">บ้านที่ยึดด้วยกำลังมีโอกาสลุกฮือถ้าทหารเฝ้าต่ำกว่า ${E.FORT.forceGuard} คน</p>` : ''}
+          ${isRestless ? `<p class="warn" style="margin:4px 0 0">บ้านที่ยึดด้วยกำลังมีโอกาสลุกฮือถ้ากำลังเฝ้าต่ำกว่า ${E.FORT.forceGuard} คน</p>` : ''}
         `;
       }
 
@@ -436,10 +428,10 @@ function renderVillagesSection(app) {
         ? `<p class="left-box warn" id="warn-unguarded">หมู่บ้านโล่งไม่มีทหารเฝ้า: ${openList.map(v => E.villageName(v.id)).join(', ')} — แบ่งทหารไปเฝ้าได้ฟรีด้านล่าง</p>`
         : ''
     }
-    <div class="seg" aria-label="เลือกหมู่บ้านด่วน">
+    <div class="seg seg-3" aria-label="เลือกหมู่บ้านด่วน">
       ${S.local.villages
         .map(v => {
-          const mark = v.in ? (v.guard < 1 ? ' !' : ' ✓') : '';
+          const mark = v.in ? (E.villageEffectiveGuard(S, v) < 1 ? ' !' : ' ✓') : '';
           return `<button type="button" data-vill-select="${v.id}" aria-pressed="${app.selectedVillage === v.id}">${E.villageName(v.id)}${mark}</button>`;
         })
         .join('')}
@@ -474,23 +466,22 @@ function renderOfficersSection(app) {
       const quote =
         sayEntry?.text ||
         (o.rewardDue?.length
-          ? 'ศึกที่ผ่านมาทหารทุกคนสู้เต็มที่ รอดูว่านายท่านจะว่าอย่างไร'
-          : 'พร้อมนำทหารประจำรับคำสั่ง ขอเพียงข้าวทัพไม่ขาด');
+          ? 'ศึกที่ผ่านมาทหารสู้เต็มที่แล้ว ข้ารอฟังคำชี้ขาดจากท่านอยู่'
+          : 'ข้าพร้อมรับคำสั่งเสมอ ขอเพียงเสบียงและคำมั่นอย่าขาด');
 
-      // แสดงเฉพาะ 3 รายการล่าสุดของบัญชีใจเป็นประโยคไทย ห้ามแสดงตัวเลขคะแนนเด็ดขาด (OFFICERS.md)
       const recent = E.recentLedgerSentences(o, 3);
       const ledgerHtml = recent.length
         ? recent.map(it => `<li>ฤดู${E.SEASONS[it.q]} ${it.y}: ${it.text}</li>`).join('')
         : '<li>ยังไม่มีเรื่องค้างคาในใจ</li>';
 
       const moveTargets = [
-        { id: 'home', th: 'ฐานหลัก' },
-        ...joinedVillages.map(v => ({ id: v.id, th: E.villageName(v.id) })),
+        { id: 'home', th: 'ฐานหลัก', isVillage: false },
+        ...joinedVillages.map(v => ({ id: v.id, th: E.villageName(v.id), isVillage: true })),
       ].filter(d => d.id !== o.location);
 
+      const showArrest = S.year >= 1354 || Boolean(o.omen?.active);
       let controlsHtml = '';
       if (isActive) {
-        const silverCost = E.rewardCost(o, 'เงิน');
         controlsHtml = `
           ${
             !o.wantKnown
@@ -498,7 +489,7 @@ function renderOfficersSection(app) {
               : ''
           }
           <div class="off-subhead">ให้รางวัล (ใช้ 1 คำสั่ง)</div>
-          <div class="seg">
+          <div class="seg seg-3">
             ${E.WANT.map(kind => {
               const cost = E.rewardCost(o, kind);
               const noSilver = cost > 0 && S.home.silver < cost;
@@ -508,21 +499,25 @@ function renderOfficersSection(app) {
           </div>
           ${
             moveTargets.length > 0
-              ? `<div class="off-subhead">ย้ายที่ประจำการ (ใช้ 1 คำสั่ง)</div>
-                 <div class="seg">
+              ? `<div class="off-subhead">ย้ายที่ประจำการ (ใช้ 1 คำสั่ง · ประจำหมู่บ้านช่วยเฝ้า +10)</div>
+                 <div class="seg seg-2">
                    ${moveTargets
                      .map(
                        d =>
-                         `<button type="button" data-off-move="${o.id},${d.id}"${disOrder}>ย้ายไป${d.th}</button>`,
+                         `<button type="button" data-off-move="${o.id},${d.id}"${disOrder}>ย้ายไป${d.th}${d.isVillage ? ' (+10)' : ''}</button>`,
                      )
                      .join('')}
                  </div>`
               : ''
           }
-          <div class="two-col-btns" style="margin-top:6px">
-            <button type="button" class="g-btn paper" data-off-strip="${o.id}"${o.men < 10 ? ' disabled' : disOrder}>${oneOrderLabel('ลดทหารในมือ')}</button>
-            <button type="button" class="g-btn danger" data-off-arrest="${o.id}"${disOrder}>${oneOrderLabel('จับกุม')}</button>
-          </div>
+          ${
+            showArrest
+              ? `<div class="two-col-btns" style="margin-top:6px">
+                   <button type="button" class="g-btn paper" data-off-strip="${o.id}"${o.men < 10 ? ' disabled' : disOrder}>${oneOrderLabel('ลดทหารในมือ')}</button>
+                   <button type="button" class="g-btn danger" data-off-arrest="${o.id}"${disOrder}>${oneOrderLabel('จับกุม')}</button>
+                 </div>`
+              : `<button type="button" class="g-btn paper full-btn" data-off-strip="${o.id}" style="margin-top:6px"${o.men < 10 ? ' disabled' : disOrder}>${oneOrderLabel('ลดทหารในมือ')}</button>`
+          }
         `;
       }
 
@@ -540,7 +535,9 @@ function renderOfficersSection(app) {
               ${
                 S.tier >= 2 && isActive && o.location === 'home'
                   ? '<span class="badge gold" style="margin-top:4px">นำทัพได้โบนัสแม่ทัพ</span>'
-                  : ''
+                  : isActive && o.location !== 'home'
+                    ? '<span class="badge us" style="margin-top:4px">เสริมกำลังเฝ้าหมู่บ้าน +10</span>'
+                    : ''
               }
             </div>
           </div>
@@ -592,7 +589,7 @@ function renderArmyTab(app) {
         ? 'ไม้ไผ่แหลม + สลิง'
         : 'คราดชาวบ้าน + สลิง';
 
-  const unguardedWarn = diploUnlocked && S.local.villages.some(v => v.in && v.guard < 1);
+  const unguardedWarn = diploUnlocked && S.local.villages.some(v => v.in && E.villageEffectiveGuard(S, v) < 1);
   const officerWarn = S.officers?.list?.some(o => o.status === 'active' && o.rewardDue?.length > 0);
   const subtabItems = diploUnlocked
     ? [
@@ -609,6 +606,7 @@ function renderArmyTab(app) {
   let bodyHtml = '';
   if (sub === 'forces') {
     const extraArmyHtml = app.hooks.renderArmyExtra ? app.hooks.renderArmyExtra(app) : '';
+    const recDisabled = maxRec < 1 || (app.draft.rec || 0) < 1 || S.home.orders < 1 ? ' disabled' : '';
     bodyHtml = `
       <ul class="kv">
         <li>ทหารทั้งหมด <b>${N(S.home.men)} คน</b></li>
@@ -624,16 +622,8 @@ function renderArmyTab(app) {
 
       <h3 id="sec-rec">เรียกอาสาเพิ่ม</h3>
       ${sliderHtml('sl-rec', maxRec, app.draft.rec, 'จำนวนอาสา', 'rec')}
-      <p>ดึงชาวบ้านออกจากแรงงานทำนามาเป็นทหาร · ทหารกินข้าวจาก <b>ยุ้งหลวง</b> เดือนละ 0.375 สือ/คน (มากกว่าชาวบ้านครึ่งเท่า)</p>
-      <button type="button" class="g-btn full-btn" id="btn-do-rec"${maxRec < 1 ? ' disabled' : disOrder}>${oneOrderLabel('เรียกอาสา')}</button>
-
-      <details class="help-box" style="margin-top:8px">
-        <summary>คู่มือย่อ: อาวุธ การฝึก และค่าเลี้ยงทัพ</summary>
-        <ul>
-          <li><b>อาวุธ:</b> สร้าง <b>เตาตีเหล็ก</b> แล้วจัดคนกอง <b>ช่าง</b> (ใช้เหล็ก 3 ชั่ง/ชุด) เมื่ออาวุธครบอย่างน้อย 60% ของทหาร กองหน้าจะเลื่อนขั้นจากคราดเป็นหอกไผ่ (และเป็นพลหอกเมื่อมี <b>โรงทหาร</b>)</li>
-          <li><b>เสบียงและค่าจ้าง:</b> ทหารกินข้าวยุ้งหลวงทุกเดือน หากยุ้งหลวงหมดทหารจะวางหอกกลับทำนา · ตั้งแต่ปี 2 ทหารที่เกิน 60 คนมีค่าจ้างฤดูละ 0.25 ตำลึง/คน</li>
-        </ul>
-      </details>
+      <p class="hint-line">ทหารกินข้าวจากยุ้งหลวงเดือนละ ${E.C.soldierEat} สือ/คน · มีอาวุธครบ ≥ 60% จะเปลี่ยนเป็นหอกไผ่หรือพลหอก</p>
+      <button type="button" class="g-btn full-btn" id="btn-do-rec"${recDisabled}>${oneOrderLabel('เรียกอาสา')}</button>
 
       ${
         S.year >= 1352
@@ -678,10 +668,10 @@ function renderArmyTab(app) {
       ${
         diploUnlocked
           ? `<p class="map-hint">แตะจุดหมู่บ้านบนแผนที่หรือเลือกด้านล่างเพื่อเปิดจัดการในแท็บ <b>การทูต</b> (สีเขียวขอบทอง = เข้าร่วมแล้ว)</p>
-             <div class="seg" aria-label="เปิดดูหมู่บ้านในหน้าการทูต">
+             <div class="seg seg-3" aria-label="เปิดดูหมู่บ้านในหน้าการทูต">
                ${S.local.villages
                  .map(v => {
-                   const mark = v.in ? (v.guard < 1 ? ' !' : ' ✓') : '';
+                   const mark = v.in ? (E.villageEffectiveGuard(S, v) < 1 ? ' !' : ' ✓') : '';
                    return `<button type="button" data-vill-select="${v.id}" aria-pressed="${app.selectedVillage === v.id}">${E.villageName(v.id)}${mark}</button>`;
                  })
                  .join('')}
@@ -703,17 +693,11 @@ function renderPolTab(app) {
   const disOrder = S.home.orders < 1 ? ' disabled' : '';
   const askItems = E.askList(S);
   const fortItems = S.year >= 1352 ? E.fortChecklist(S) : [];
+  const countyItems = S.tier >= 2 ? E.countyChecklist(S) : [];
+  const canCounty = E.canPromoteToCounty(S);
 
   return `
     <h2>การเมือง</h2>
-    <details class="help-box" style="margin-bottom:8px">
-      <summary>คู่มือย่อ: ใจคน ส่วย และการเลื่อนขั้น</summary>
-      <ul>
-        <li><b>ความรู้สึกแสดงเป็นคำ:</b> เกมนี้ไม่แสดงคะแนนความรักหรือความภักดีเป็นตัวเลข ให้สังเกตจากถ้อยคำและพฤติกรรมแทน</li>
-        <li><b>ส่วยและหมายเกณฑ์:</b> หมายเกณฑ์คนขุดแม่น้ำตัดสินสิ้นฤดูใบไม้ผลิ · ส่วยข้าวหลวงตัดสินสิ้นฤดูใบไม้ร่วง (หักจาก <b>ยุ้งหลวง</b>) สามารถเลือกส่งมากหรือน้อยได้ตามกำลังของเมือง</li>
-        <li><b>ฎีกาและขั้นป้อม:</b> ตรวจเงื่อนไขแต่ละข้อด้านล่าง เมื่อครบทุกข้อจึงจะยื่นขอหรือเลื่อนขั้นได้</li>
-      </ul>
-    </details>
     <ul class="kv">
       <li>ใจชาวบ้าน <b>${E.word('heart', S.home.heart)}</b></li>
       <li>ราชสำนักหยวน <b>${E.word('court', S.factions.yuan.affinity)}</b></li>
@@ -742,7 +726,7 @@ function renderPolTab(app) {
     }
 
     <h3 id="sec-ask">ถวายฎีกาขอเป็นนายตำบล</h3>
-    <p>ถวายได้ในฤดูหนาว ผ่านเมื่อครบทุกเงื่อนไข</p>
+    <p class="hint-line">ถวายได้ในฤดูหนาว · ได้สิทธิ์ +1 คำสั่งหน้าหนาว และแจกข้าวช่วยหมู่บ้านประหยัดขึ้น 15%</p>
     <ul class="ck">
       ${askItems
         .map(([label, ok]) => `<li class="${ok ? 'y' : ''}">${icon(ok ? 'approve' : 'lock', 20)}${label}</li>`)
@@ -751,12 +735,13 @@ function renderPolTab(app) {
     ${
       S.player.rank === 'r1'
         ? `<button type="button" class="g-btn gold full-btn" id="btn-do-ask"${S.q !== 3 || S.local.asked ? ' disabled' : disOrder}>${oneOrderLabel(S.local.asked ? 'ถวายฎีกาแล้ว รอผลปลายหนาว' : 'ถวายฎีกา')}</button>`
-        : '<p class="ok">ได้รับแต่งตั้งเป็นนายตำบลแล้ว</p>'
+        : '<p class="ok">ได้รับแต่งตั้งเป็นนายตำบลแล้ว (+1 คำสั่งหน้าหนาว · แจกข้าวหมู่บ้านลดต้นทุน 15%)</p>'
     }
 
     ${
       S.year >= 1352
         ? `<h3 id="sec-fort">เกณฑ์เลื่อนขั้นเป็นป้อม ${S.tier >= 2 ? '<span>(ผ่านแล้ว)</span>' : ''}</h3>
+           ${S.tier < 2 ? '<p class="hint-line">รวมหมู่บ้านรอบข้าง 2–3 แห่งจะช่วยให้จำนวนราษฎรถึง 2,200 คนได้เร็วขึ้น</p>' : ''}
            <ul class="ck">
              ${fortItems
                .map(([label, ok]) => `<li class="${ok ? 'y' : ''}">${icon(ok ? 'approve' : 'lock', 20)}${label}</li>`)
@@ -764,6 +749,138 @@ function renderPolTab(app) {
            </ul>`
         : ''
     }
+
+    ${
+      S.tier >= 2
+        ? `<h3 id="sec-county">ตั้งเขตอำเภอ (ยศนายอำเภอ) ${S.player.rank === 'r3' ? '<span>(สำเร็จแล้ว)</span>' : ''}</h3>
+           <p class="hint-line">ได้ 5 คำสั่ง/ฤดู และขยายฐานปกครองขึ้นเป็นระดับอำเภอ</p>
+           <ul class="ck">
+             ${countyItems
+               .map(([label, ok]) => `<li class="${ok ? 'y' : ''}">${icon(ok ? 'approve' : 'lock', 20)}${label}</li>`)
+               .join('')}
+           </ul>
+           ${
+             S.player.rank === 'r3'
+               ? '<p class="ok">ดำรงตำแหน่งนายอำเภอแล้ว (5 คำสั่ง/ฤดู)</p>'
+               : `<button type="button" class="g-btn gold full-btn" id="btn-promote-county"${!canCounty || S.home.orders < 1 ? ' disabled' : ''}>${oneOrderLabel('ตั้งเขตอำเภอ')}</button>`
+           }`
+        : ''
+    }
+  `;
+}
+
+const SCAR_TH = Object.freeze({
+  scarEye: 'รอยดาบเฉียดตาซ้าย',
+  scarCheek: 'รอยแผลยาวที่แก้ม',
+  scarNose: 'รอยฟันพาดสันจมูก',
+  scarBrow: 'รอยแผลเหนือคิ้ว',
+});
+
+const PATH_TH = Object.freeze({
+  neutral: 'ยืนระยะเป็นกลาง',
+  loyal: 'สายภักดีราชสำนัก',
+  rebel: 'สายตั้งตนเป็นใหญ่',
+});
+
+function renderProfilePanel(app) {
+  const S = app.S;
+  const origin = E.getOriginMeta(S.player.origin);
+  const ladder = E.rankLadderInfo(S);
+  const stats = S.player.stats || { war: 2, admin: 2, trade: 2, diplo: 2 };
+  const tierTh = S.tier >= 3 ? 'เขตอำเภอ' : S.tier >= 2 ? 'ขั้นป้อม' : 'หมู่บ้านชายแดน';
+  const scars = S.player.scars || [];
+  const milestones = [...(S.player.milestones || [])].reverse();
+
+  const statRows = [
+    ['การศึก', stats.war, `ฝึกทหาร +${Math.round((E.playerTrainGain(S) - 1) * 100)}%`],
+    ['ปกครอง', stats.admin, `ก่อสร้าง +${Math.round((E.playerBuildMultiplier(S) - 1) * 100)}%`],
+    ['การค้า', stats.trade, `ต่อรองตลาด +${Math.round((E.playerTradeModifier(S, true) - 1) * 100)}%`],
+    ['การทูต', stats.diplo, `หมู่บ้านไว้ใจ +${Math.round((E.playerTrustMultiplier(S) - 1) * 100)}%`],
+  ];
+
+  const countyItems = S.tier >= 2 ? E.countyChecklist(S) : [];
+  const canCounty = E.canPromoteToCounty(S);
+
+  const renderRankNode = item => {
+    const isCur = ladder.current === item.id;
+    const isUnlocked = item.playable && (item.id === 'r1' || (item.id === 'r2' && (ladder.current === 'r2' || ladder.current === 'r3')) || (item.id === 'r3' && ladder.current === 'r3'));
+    const cls = ['rank-node', isCur ? 'cur' : isUnlocked ? 'done' : item.playable ? 'avail' : 'future'].join(' ');
+    return `<div class="${cls}"><b>ขั้น ${item.rank} · ${item.th}</b>${item.bonus ? `<small>${item.bonus}</small>` : ''}</div>`;
+  };
+
+  return `
+    <h2>ทำเนียบตัวละคร</h2>
+    <div class="profile-hero">
+      <div class="profile-face">${playerPortrait(S, S.home.heart < 25 ? 'sad' : 'neutral')}</div>
+      <div class="profile-meta">
+        <div class="badge-row" style="margin-bottom:4px">
+          <span class="badge gold">${rankTitle(S.player.rank)}</span>
+          <span class="badge">${tierTh}</span>
+        </div>
+        <b class="profile-name" data-player-name>${S.player.name}</b>
+        <div class="profile-sub">ปกครอง: <b data-home-name>${S.home.name}</b> · อายุ ${N(S.player.age || 24)} ปี</div>
+        <div class="profile-sub">พื้นเพ: <b>${origin.th}</b> · ${PATH_TH[ladder.path] || PATH_TH.neutral}</div>
+        <div class="profile-perk">${origin.perk}</div>
+      </div>
+    </div>
+
+    <h3>ความสามารถประจำตัว</h3>
+    <div class="stat-bars">
+      ${statRows
+        .map(
+          ([label, val, fx]) => `
+            <div class="stat-row">
+              <div class="stat-head"><b>${label}</b><span>${val} / 10</span></div>
+              <div class="g-bar gold" style="--v:${Math.min(100, val * 10)}%"><i></i></div>
+              <small>${fx}</small>
+            </div>
+          `,
+        )
+        .join('')}
+    </div>
+
+    ${
+      scars.length > 0
+        ? `<h3>รอยแผลจากสนามรบ</h3>
+           <div class="badge-row" style="margin-bottom:10px">${scars.map(sc => `<span class="badge warn">${SCAR_TH[sc] || sc}</span>`).join('')}</div>`
+        : ''
+    }
+
+    ${
+      S.tier >= 2 && S.player.rank !== 'r3'
+        ? `<h3>เลื่อนยศเป็นนายอำเภอ (ขั้น 3)</h3>
+           <ul class="ck">
+             ${countyItems
+               .map(([label, ok]) => `<li class="${ok ? 'y' : ''}">${icon(ok ? 'approve' : 'lock', 20)}${label}</li>`)
+               .join('')}
+           </ul>
+           <button type="button" class="g-btn gold full-btn" id="btn-promote-county"${!canCounty || S.home.orders < 1 ? ' disabled' : ''}>${oneOrderLabel('ตั้งเขตอำเภอ')}</button>`
+        : ''
+    }
+
+    <h3>เส้นทางยศศักดิ์ 8 ขั้น</h3>
+    <div class="rank-ladder">
+      ${ladder.common.map(renderRankNode).join('')}
+    </div>
+    <div class="rank-branches">
+      <div class="rank-col${ladder.path === 'loyal' ? ' active-branch' : ''}">
+        <div class="branch-head">สายภักดีราชสำนัก (ขั้น 5–8)</div>
+        ${ladder.loyal.map(renderRankNode).join('')}
+      </div>
+      <div class="rank-col${ladder.path === 'rebel' ? ' active-branch' : ''}">
+        <div class="branch-head">สายตั้งตนเป็นใหญ่ (ขั้น 5–8)</div>
+        ${ladder.rebel.map(renderRankNode).join('')}
+      </div>
+    </div>
+
+    <h3>ประวัติส่วนตัว</h3>
+    <ul class="off-ledger">
+      ${
+        milestones.length
+          ? milestones.map(m => `<li>ฤดู${E.SEASONS[m.q]} ค.ศ. ${m.y}: ${m.text}</li>`).join('')
+          : '<li>เพิ่งรับตำแหน่งนายด่านประจำหมู่บ้าน</li>'
+      }
+    </ul>
   `;
 }
 
@@ -826,7 +943,41 @@ function renderEndConfirm(app) {
   }
   if (idl > 15) warns.push(`ยังมีคนว่างงาน ${N(idl)} คน`);
   if (S.home.jobs.farm < E.need(S)) warns.push(`คนทำนาขาดอีก ${N(E.need(S) - S.home.jobs.farm)} คน`);
+  if (S.home.queue.length > 0 && S.home.jobs.build === 0) {
+    warns.push('มีสิ่งปลูกสร้างค้างอยู่แต่ยังไม่ได้จัดคนก่อสร้าง');
+  }
   if (f.z.spoil > 20) warns.push(`ข้าวล้นยุ้ง จะเสีย ${N(f.z.spoil)} สือ`);
+
+  const woodAvail = S.home.wood + S.home.jobs.forest * E.C.log;
+  const woodNeed = E.people(S) * E.C.firewood;
+  if (S.q === 3 && woodAvail < woodNeed) {
+    warns.push(`ฟืนหน้าหนาวขาด ${N(woodNeed - woodAvail)} ท่อน (ชาวบ้านจะหนาวตาย)`);
+  } else if (S.q === 2 && woodAvail < woodNeed * 0.8) {
+    warns.push(`ไม้สำรองยังน้อยกว่าฟืนหน้าหนาว (ต้องการราว ${N(woodNeed)} ท่อน)`);
+  }
+  if (S.q === 3 && S.home.tents > 0) {
+    warns.push(`ยังมีผู้อพยพอยู่เพิงชั่วคราว ${N(S.home.tents)} คนในหน้าหนาว`);
+  }
+  if (S.year >= 1352) {
+    const wage = E.armyWage(S);
+    const silverAvail = S.home.silver + E.output(S).silver;
+    if (wage > silverAvail + 0.5) {
+      warns.push(`เงินอาจไม่พอค่าจ้างทหาร (ต้องการ ${N(wage)} ตำลึง)`);
+    }
+    const joined = S.local.villages.filter(v => v.in);
+    const unguarded = joined.filter(v => E.villageEffectiveGuard(S, v) < 1);
+    const restless = joined.filter(v => v.bySword > 0 && E.villageEffectiveGuard(S, v) < E.FORT.forceGuard);
+    if (S.q === 2 && unguarded.length > 0) {
+      warns.push(`หมู่บ้านไม่มีคนเฝ้าก่อนฤดูโจรลง: ${unguarded.map(v => E.villageName(v.id)).join(', ')}`);
+    }
+    if (restless.length > 0) {
+      warns.push(`หมู่บ้านที่ยึดด้วยกำลังมีคนเฝ้าน้อยกว่า ${E.FORT.forceGuard} คน: ${restless.map(v => E.villageName(v.id)).join(', ')}`);
+    }
+  }
+  const urgentOff = (S.officers?.list || []).filter(o => o.status === 'active' && o.rewardDue?.some(d => d <= 1));
+  if (urgentOff.length > 0) {
+    warns.push(`นายทัพใกล้หมดกำหนดรับรางวัลความชอบ: ${urgentOff.map(o => o.name).join(', ')}`);
+  }
   if (S.q === 2 && (S.year >= 1352 || E.foeCount(S) >= 12)) warns.push('ปลายฤดูใบไม้ร่วงจะมีโจรลงมาปล้น');
 
   return `
@@ -845,6 +996,7 @@ export function attachPanels(app) {
     if (app.tab === 'dev') return renderDevTab(app);
     if (app.tab === 'army') return renderArmyTab(app);
     if (app.tab === 'pol') return renderPolTab(app);
+    if (app.tab === 'profile') return renderProfilePanel(app);
     if (app.tab === 'log') return `<h2>พงศาวดาร</h2>${renderChronicleHtml(app.S, app.bundle)}`;
     if (app.tab === 'all') return renderAllMatters(app);
     if (app.tab === 'one') return renderOneMatter(app);
@@ -894,6 +1046,16 @@ export function attachPanels(app) {
     for (const v of S.local.villages) {
       setLive(`vg-${v.id}`, `เฝ้า ${N(v.guard)} คน (ฐานเหลือ ${N(E.homeMen(S))} คน)`);
     }
+
+    const reliefBtn = document.getElementById('btn-do-relief');
+    if (reliefBtn) reliefBtn.disabled = S.home.store < 1 || (app.draft.relief || 0) < 1 || S.home.orders < 1;
+    const tradeBtn = document.getElementById('btn-do-trade');
+    if (tradeBtn) {
+      const mx = E.tradeMax(S, dk, Boolean(ds));
+      tradeBtn.disabled = mx < 1 || (app.draft.amt || 0) < 1 || S.home.orders < 1;
+    }
+    const recBtn = document.getElementById('btn-do-rec');
+    if (recBtn) recBtn.disabled = E.recruitMax(S) < 1 || (app.draft.rec || 0) < 1 || S.home.orders < 1;
   };
 
   function selectVillageAndScroll(a, vid) {
@@ -935,8 +1097,6 @@ export function attachPanels(app) {
           amtEl.disabled = mx < 1;
           a.draft.amt = Math.min(a.draft.amt ?? 0, mx);
           amtEl.value = String(a.draft.amt);
-          const tradeBtn = document.getElementById('btn-do-trade');
-          if (tradeBtn) tradeBtn.disabled = mx < 1 || S.home.orders < 1;
         }
       }
       a.updateLive();
@@ -1013,7 +1173,7 @@ export function attachPanels(app) {
         const node = globalThis.War?.Map?.info?.(2)?.by?.[placeId];
         if (node) {
           a.playSfx('click');
-          a.toast(placeId === 'home' ? `${S.player.name || 'ฐานหลัก'} (ฐานของเรา)` : `${node.th} — ${node.d}`);
+          a.toast(placeId === 'home' ? `${S.home.name || 'ฐานหลัก'} (ฐานของเรา)` : `${node.th} — ${node.d}`);
         }
       }
       return true;
@@ -1103,6 +1263,10 @@ export function attachPanels(app) {
       a.runAction(E.ask(S), 'ถวายฎีกาแล้ว รอผลปลายหน้าหนาว', 'stamp');
       return true;
     }
+    if (btn.id === 'btn-promote-county') {
+      a.runAction(E.promoteToCounty(S), 'ได้รับแต่งตั้งเป็นนายอำเภอแล้ว! (+1 คำสั่ง/ฤดู)', 'stamp');
+      return true;
+    }
     if (btn.id === 'btn-do-camp') {
       if (S.home.orders < 1) {
         a.toast('คำสั่งฤดูนี้หมดแล้ว');
@@ -1111,13 +1275,11 @@ export function attachPanels(app) {
       if (a.hooks.launchOffensiveBattle) {
         E.payOrder(S);
         a.hooks.launchOffensiveBattle(a, E.createYear1BattleSpec(S, 'camp'));
-      } else {
-        a.toast('ระบบศึกสามแนวจะพร้อมใช้งานในข้อ 10');
       }
       return true;
     }
 
-    // ---------- จัดการห้าหมู่บ้านรอบข้าง (ข้อ 11) ----------
+    // ---------- จัดการห้าหมู่บ้านรอบข้าง ----------
     if (btn.dataset.villSelect) {
       selectVillageAndScroll(a, btn.dataset.villSelect);
       return true;
@@ -1137,7 +1299,8 @@ export function attachPanels(app) {
     if (btn.dataset.villAid) {
       const vid = btn.dataset.villAid;
       a.selectedVillage = vid;
-      a.runAction(E.aidVillage(S, vid), `ส่งข้าว ${E.FORT.aid} สือช่วย ${E.villageName(vid)} แล้ว`, 'rice');
+      const cost = E.aidCost(S);
+      a.runAction(E.aidVillage(S, vid), `ส่งข้าว ${cost} สือช่วย ${E.villageName(vid)} แล้ว`, 'rice');
       return true;
     }
     if (btn.dataset.villForce) {
@@ -1160,7 +1323,7 @@ export function attachPanels(app) {
       return true;
     }
 
-    // ---------- จัดการนายทัพ (ข้อ 11) ----------
+    // ---------- จัดการนายทัพ ----------
     if (btn.dataset.offInvestigate) {
       const oid = Number(btn.dataset.offInvestigate);
       const ok = a.runAction(E.investigateOfficer(S, oid), '', 'page');
@@ -1226,7 +1389,6 @@ export function attachPanels(app) {
       if (a.hooks.triggerEndSeason) {
         a.hooks.triggerEndSeason(a);
       } else {
-        // ช่วงข้อ 8 (ก่อนต่อหน้าวิกฤต/ศึกในข้อ 9-10): ปิดฤดูและเลื่อนฤดูพื้นฐาน
         E.beginEndSeason(S, { warEngine: globalThis.War?.Engine, eventsData: a.bundle.events });
         if (S.turnPhase === 'report') {
           E.advanceToNextSeason(S, { eventsData: a.bundle.events });

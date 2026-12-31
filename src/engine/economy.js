@@ -2,6 +2,14 @@
 // ใช้ months() ตัวเดียวกับทั้งการคาดการณ์บนแถบบน ปฏิทิน 12 เดือน และคิดผลจริงตอนปิดฤดู
 
 import { BUILDINGS, C, EVENT_MODIFIERS, FORT, LOAD, WORDS } from './config.js';
+import {
+  addPlayerXp,
+  playerBuildMultiplier,
+  playerRecruitHeartScale,
+  playerTradeModifier,
+  playerTrainGain,
+  recordMilestone,
+} from './player.js';
 import { seasonIndex } from './state.js';
 
 export const R = Math.round;
@@ -19,9 +27,11 @@ export function firstMonth(S) {
   return S.q * 3 + 1;
 }
 
+// ฤดูร้อนดูแลนาใช้แรงน้อยกว่า (C.tend = 20 หมู่/คน) เปิดทางให้แบ่งช่างไปสร้างคลอง/กำแพงได้ ส่วนหนาวทำนาไม่ได้
 export function need(S) {
   if (S.q === 3) return 0;
-  return Math.ceil(S.home.land / C.mu);
+  const perHand = S.q === 1 ? C.tend : C.mu;
+  return Math.ceil(S.home.land / perHand);
 }
 
 export function idle(S) {
@@ -58,15 +68,34 @@ export function care1(f, sown) {
   return 0.6 + 0.4 * Math.min(1, (f * C.tend) / Math.max(1, sown));
 }
 
-// เก็บเกี่ยวข้าวได้ทุกฤดูเพาะปลูก (ใบไม้ผลิ / ร้อน / ใบไม้ร่วง ฤดูละ 1/3 ของผลผลิตรายปี) ส่วนฤดูหนาวทำนาไม่ได้ (= 0)
-export function crop(S, rain = 1) {
-  if (S.q === 3) return 0;
-  const f = S.home.jobs.farm || 0;
-  const worked = Math.min(S.home.land, f * C.mu);
-  return R(worked * ((1 - C.seed) / 3) * rain);
+// ใจชาวบ้านส่งผลต่อกำลังใจทำนาจริง: สูง >= 75 ได้เพิ่ม 8%, ต่ำ < 20 ข้าวตก 8%
+export function heartYieldMult(S) {
+  const h = S.home.heart ?? 55;
+  if (h >= 75) return 1.08;
+  if (h < 20) return 0.92;
+  return 1;
 }
 
-// เดินข้าวทีละเดือน from ถึง to (เดือน 1-12, เกิน 12 คือปีหน้า) ข้าวเข้าต้นฤดูเพาะปลูก (เดือน 1, 4, 7) และไม่มีเก็บเกี่ยวในฤดูหนาว (10-12)
+// เก็บเกี่ยว 3 ฤดูเพาะปลูก (ใบไม้ผลิ 22% / ร้อน 30% / ใบไม้ร่วง 48% ของผลผลิตปี) ส่วนฤดูหนาวทำนาไม่ได้ (= 0)
+export function crop(S, rain = 1, qOverride = S.q) {
+  if (qOverride === 3) return 0;
+  const share = C.seasonHarvestShare[qOverride] || 0;
+  if (share <= 0) return 0;
+  const f = S.home.jobs.farm || 0;
+  const perHand = qOverride === 1 ? C.tend : C.mu;
+  const worked = Math.min(S.home.land, f * perHand);
+  return R(worked * (1 - C.seed) * C.yieldScale * share * rain * heartYieldMult(S));
+}
+
+// ประมาณการผลผลิตเมื่อทำนาเต็มที่ในฤดู q (ใช้พยากรณ์ปฏิทิน 12 เดือนข้างหน้า)
+function fullCropForSeason(S, q) {
+  if (q === 3) return 0;
+  const share = C.seasonHarvestShare[q] || 0;
+  return R(S.home.land * (1 - C.seed) * C.yieldScale * share * heartYieldMult(S));
+}
+
+// เดินข้าวทีละเดือน from ถึง to (เดือน 1-12, เกิน 12 คือปีหน้า)
+// ข้าวเข้าปลายฤดูเพาะปลูก (เดือน 3, 6, 9) หลังหักข้าวกินระหว่างฤดู เพื่อให้ต้องวางแผนเสบียงถึงวันเกี่ยวจริง
 export function months(S, from, to, harvest, o = {}) {
   let house = S.home.house;
   let store = S.home.store;
@@ -75,21 +104,29 @@ export function months(S, from, to, harvest, o = {}) {
   const men = S.home.men + (o.men || 0);
   const out = [];
   const x = { short: 0, tax: 0, share: 0, spoil: 0 };
+  const seasonHarvests = o.seasonHarvests || null;
 
   for (let m = from; m <= to; m++) {
     const calM = ((m - 1) % 12) + 1;
-    if (harvest > 0 && (calM === 1 || calM === 4 || calM === 7)) {
-      const t = R(harvest * C.taxes[S.home.tax]);
-      x.tax += t;
-      x.share += harvest - t;
-      house += harvest - t;
-      store += t;
-      if (store > cap) {
-        const sp = R((store - cap) * C.spoil);
-        x.spoil += sp;
-        store -= sp;
+
+    // เก็บเกี่ยวเข้าคลังต้นเดือนสุดท้ายของฤดูเพาะปลูก (เดือน 3 ใบไม้ผลิ, เดือน 6 ร้อน, เดือน 9 ใบไม้ร่วง)
+    if (calM === 3 || calM === 6 || calM === 9) {
+      const qIdx = calM === 3 ? 0 : calM === 6 ? 1 : 2;
+      const hThis = seasonHarvests ? (seasonHarvests[qIdx] || 0) : harvest;
+      if (hThis > 0) {
+        const t = R(hThis * C.taxes[S.home.tax]);
+        x.tax += t;
+        x.share += hThis - t;
+        house += hThis - t;
+        store += t;
+        if (store > cap) {
+          const sp = R((store - cap) * C.spoil);
+          x.spoil += sp;
+          store -= sp;
+        }
       }
     }
+
     const want = civ * C.eat;
     const got = Math.min(house, want);
     const ration = men * C.soldierEat;
@@ -97,6 +134,7 @@ export function months(S, from, to, harvest, o = {}) {
     house -= got;
     store -= fed;
     x.short += want - got;
+
     if (o.quota && calM === 9) {
       store = Math.max(0, store - o.quota);
     }
@@ -111,15 +149,21 @@ export function months(S, from, to, harvest, o = {}) {
   return { out, house, store, ...x };
 }
 
-// ปฏิทินข้าว 12 เดือนข้างหน้า (หน้าหนาวใช้ประมาณการผลผลิตต่อฤดูของปีถัดไปสำหรับเดือน 1, 4, 7)
+// ปฏิทินข้าว 12 เดือนข้างหน้า (ฤดูปัจจุบันใช้ผลผลิตจากคนทำนาจริง ฤดูถัดไปประมาณการตามที่นา)
 export function calendar(S, o = {}) {
   const a = firstMonth(S);
-  const harvest = S.q === 3 ? R((S.home.land * (1 - C.seed)) / 3) : crop(S);
+  const seasonHarvests = [0, 1, 2, 3].map(q =>
+    q === S.q ? crop(S) : fullCropForSeason(S, q),
+  );
   const plannedQuota =
     S.q < 3 && !S.local.sentQuota
       ? S.local.send + (S.year >= 1352 && !S.local.sentR ? S.local.sendR : 0)
       : 0;
-  return months(S, a, a + 11, harvest, { quota: plannedQuota, ...o });
+  return months(S, a, a + 11, seasonHarvests[S.q], {
+    quota: plannedQuota,
+    seasonHarvests,
+    ...o,
+  });
 }
 
 export function runOut(c) {
@@ -131,11 +175,12 @@ export function output(S) {
   const j = S.home.jobs;
   const left = Math.max(0, S.home.men - S.home.arms);
   const sets = S.home.built.smith ? Math.min(j.craft, left, Math.floor(S.home.iron / C.setIron)) : 0;
+  const moraleCraft = (S.home.heart ?? 55) >= 75 ? 1.1 : 1;
   return {
     wood: j.forest * C.log,
     sets,
     iron: sets * C.setIron,
-    silver: (j.craft - sets) * C.craft,
+    silver: (j.craft - sets) * C.craft * moraleCraft,
   };
 }
 
@@ -153,7 +198,7 @@ export function armyWage(S) {
 export function forecast(S) {
   const a = firstMonth(S);
   const h = S.q < 3 ? crop(S) : 0;
-  let b = S.home.jobs.build || 0;
+  let b = R((S.home.jobs.build || 0) * playerBuildMultiplier(S));
   let capAfterBuild = S.home.cap;
   for (const x of S.home.queue) {
     const d = Math.min(b, x.need - x.did);
@@ -314,7 +359,8 @@ export function relief(S, n) {
 export function price(S, k, sell = false) {
   const base = ({ rice: C.rice[S.q], wood: C.timber, iron: C.iron })[k];
   if (base === undefined) return 0;
-  if (sell) return base * C.sell;
+  const pMod = playerTradeModifier(S, sell);
+  if (sell) return base * C.sell * pMod;
   let mult = 1;
   if (k === 'rice' && S.world.modifiers.ricePriceMult > 1 && seasonIndex(S) <= S.world.modifiers.ricePriceUntil) {
     mult *= S.world.modifiers.ricePriceMult;
@@ -322,7 +368,7 @@ export function price(S, k, sell = false) {
   if (S.world.modifiers.saltShortage) {
     mult *= EVENT_MODIFIERS.saltShortageBuyMult;
   }
-  return base * mult;
+  return base * mult * pMod;
 }
 
 export function tradeMax(S, k, sell = false) {
@@ -347,6 +393,7 @@ export function trade(S, k, n, sell = false) {
   S.home.silver -= dir * n * price(S, k, sell);
   if (S.home.silver < 0 && S.home.silver > -1e-6) S.home.silver = 0;
   S.home.hauled += n * LOAD[k];
+  addPlayerXp(S, 'trade', 1);
   return '';
 }
 
@@ -363,10 +410,11 @@ export function recruit(S, n) {
   S.home.civ -= n;
   S.home.hands -= n;
   S.home.vet = (S.home.vet * (S.home.men - n)) / S.home.men;
+  const hScale = playerRecruitHeartScale(S);
   if (S.year === 1351) {
-    S.home.heart = cut(S.home.heart - n / 5, 0, 100);
+    S.home.heart = cut(S.home.heart - (n / 5) * hScale, 0, 100);
   } else {
-    S.home.heart = cut(S.home.heart - (n / Math.max(1, people(S))) * FORT.recruitHeart, 0, 100);
+    S.home.heart = cut(S.home.heart - (n / Math.max(1, people(S))) * FORT.recruitHeart * hScale, 0, 100);
   }
   trimJobs(S);
   return '';
@@ -376,8 +424,9 @@ export function train(S) {
   if (S.home.vet > 1.5) return 'ฝึกเต็มที่แล้ว';
   const e = payOrder(S);
   if (e) return e;
-  S.home.vet = Math.min(2, S.home.vet + 1);
+  S.home.vet = Math.min(2, S.home.vet + playerTrainGain(S));
   S.stats.trained++;
+  addPlayerXp(S, 'war', 1);
   return '';
 }
 
@@ -412,7 +461,7 @@ export function askList(S) {
   return [
     ['ส่งข้าวส่วยครบ', S.local.sentQuota >= S.local.quotaDue],
     ['ส่งคนขุดแม่น้ำครบ', S.local.sentDraft >= S.local.draftDue],
-    ['ปราบโจรได้', Boolean(S.local.campGone || S.stats.won)],
+    ['ปราบโจรได้', Boolean(S.local.campCleared || S.stats.won)],
     ['มีรั้วและหอ', Boolean((S.home.built.fence || S.home.built.earthwall) && S.home.built.tower)],
   ];
 }
@@ -437,9 +486,12 @@ export function hire(S, n) {
   if (count < FORT.hireMin) return 'จ้างอย่างน้อย 5 คนหรือเงินไม่พอ';
   const e = payOrder(S);
   if (e) return e;
+  const oldMen = S.home.men;
   S.home.silver -= count * FORT.hire;
   S.home.men += count;
   S.home.arms += count;
+  // ทหารแตกทัพมีพื้นฐานการฝึก 0.5 เฉลี่ยรวมเข้าหน่วยเดิม (ไม่สืบทอด vet=2 ฟรี)
+  S.home.vet = (S.home.vet * oldMen + 0.5 * count) / Math.max(1, S.home.men);
   addLog(S, 'hired', { n: count });
   return '';
 }
@@ -527,7 +579,7 @@ export function resolveSeasonEconomy(S) {
   rep.silver = R(w.silver);
   rep.sets = w.sets;
 
-  let b = jobs.build;
+  let b = R(jobs.build * playerBuildMultiplier(S));
   for (const x of S.home.queue) {
     const d = Math.min(b, x.need - x.did);
     x.did += d;
@@ -546,21 +598,23 @@ export function resolveSeasonEconomy(S) {
         S.home.cap += BUILDINGS[x.k].cap;
       }
     }
+    addPlayerXp(S, 'admin', 1);
     addLog(S, 'built', { what: BUILDINGS[x.k].th });
     return false;
   });
 
-  // ข้อ 9: งานนาและภัยแล้ง (เก็บเกี่ยวทุกฤดู ใบไม้ผลิ/ร้อน/ใบไม้ร่วง ฤดูละ 1/3 ของปี หน้าหนาวทำนาไม่ได้)
+  // ข้อ 9: งานนาและภัยแล้ง (เก็บเกี่ยว 3 ฤดูเพาะปลูก หนาวทำนาไม่ได้)
   let rain = 1;
   if (S.q < 3) {
-    const worked = Math.min(S.home.land, jobs.farm * C.mu);
+    const perHand = S.q === 1 ? C.tend : C.mu;
+    const worked = Math.min(S.home.land, jobs.farm * perHand);
     S.home.sown = worked;
     S.home.care = 1;
     if (S.q === 1 && S.home.dry && worked > 0) {
       const cov = canalCoverage(S);
       const uncovered = Math.max(0, worked - cov);
       const covered = Math.min(worked, cov);
-      const seasonalFactor = (1 - C.seed) / 3;
+      const seasonalFactor = (1 - C.seed) * C.yieldScale * C.seasonHarvestShare[1] * heartYieldMult(S);
       if (uncovered <= 0) {
         rep.saved = R(worked * seasonalFactor * (1 - C.dry));
         addLog(S, 'dry-safe', { lost: rep.saved });
@@ -655,7 +709,7 @@ export function resolveSeasonEconomy(S) {
   if (thin > 0.1) {
     const d = Math.min(S.home.men, R(S.home.men * thin * 0.12));
     S.home.men -= d;
-    S.home.arms = Math.min(S.home.arms, S.home.men);
+    // ทหารวางหอกกลับทำนา อาวุธยังคงเก็บอยู่ในคลัง (ไม่ทำลายทิ้ง)
     S.home.civ += d;
     S.home.hands += d;
     rep.quit = d;
@@ -683,6 +737,8 @@ export function resolveSeasonEconomy(S) {
     if (ok) {
       S.player.rank = 'r2';
       S.home.fame = cut(S.home.fame + 15, 0, 100);
+      addPlayerXp(S, 'diplo', 2);
+      recordMilestone(S, 'ได้รับแต่งตั้งเป็นนายตำบล');
     }
     rep.asked = ok ? 1 : -1;
     addLog(S, ok ? 'promoted' : 'ignored');
@@ -703,7 +759,7 @@ export function resolvePostFoodEconomy(S, rep) {
   if (S.home.silver < 0) {
     const d = Math.min(S.home.men, R((-S.home.silver / FORT.wage) * 0.5));
     S.home.men -= d;
-    S.home.arms = Math.min(S.home.arms, S.home.men);
+    // ทหารกลับทำนาเมื่อขาดค่าจ้าง อาวุธยังคงอยู่ในคลัง
     S.home.civ += d;
     S.home.hands += d;
     S.home.silver = 0;
@@ -778,6 +834,8 @@ export function resolvePostBattleMoodAndFort(S, rep) {
     S.tier = 2;
     S.home.fortReachedAt = S.done + 1;
     rep.reachedFort = true;
+    addPlayerXp(S, 'admin', 2);
+    recordMilestone(S, `สถาปนา${S.home.name || 'ฐานที่มั่น'}ขึ้นเป็นขั้นป้อม`);
     addLog(S, 'fort');
   }
 
