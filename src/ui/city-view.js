@@ -1,6 +1,6 @@
 // ภาพเมืองขั้น 1-2 (Scenes.city), หมุดเรื่องค้างไม่เกิน 5 หมุดไม่ซ้อนกัน, และเพลงตามฤดู
 
-import { matters, SEASON_KEYS } from '../engine/index.js';
+import { FORT, matters, SEASON_KEYS } from '../engine/index.js';
 import { formatEntry } from '../content/loader.js';
 import { icon, sliceSvg } from './assets.js';
 
@@ -141,11 +141,28 @@ export function syncSeasonMusic(S) {
   if (!globalThis.Sound) return;
   if (!S) {
     globalThis.Sound.music('title');
+    globalThis.Sound.ambient?.('wind', { volume: 0.16 });
+    return;
+  }
+  if (S.stats?.over || S.done >= FORT.act1Seasons) {
+    const won = !S.stats?.over && Boolean(S.stats?.closeWin);
+    globalThis.Sound.music(won ? 'glory' : 'sorrow');
+    globalThis.Sound.ambient?.(won ? 'crowd' : 'wind', { volume: won ? 0.16 : 0.22 });
     return;
   }
   if (S.turnPhase === 'end-battles' || S.turnPhase === 'close-battle' || S.activeBattle) {
-    globalThis.Sound.music(S.activeBattle?.where === 'close' ? 'boss' : 'battle');
+    const ab = S.activeBattle;
+    globalThis.Sound.music(ab?.where === 'close' ? 'boss' : 'battle');
+    const fiery = ['village', 'rampart', 'siege1', 'stockade'].includes(ab?.field);
+    globalThis.Sound.ambient?.(fiery ? 'fire' : 'wind', { volume: 0.16 });
     return;
   }
-  globalThis.Sound.music(S.q === 3 ? 'winter' : 'city');
+  if (S.q === 3) {
+    globalThis.Sound.music('winter');
+    const burned = Boolean(S.local?.lastRaid && !S.local.lastRaid.win);
+    globalThis.Sound.ambient?.(burned ? 'fire' : 'wind', { volume: burned ? 0.22 : 0.26 });
+    return;
+  }
+  globalThis.Sound.music('city');
+  globalThis.Sound.ambient?.('crowd', { volume: 0.24 });
 }

@@ -7,10 +7,12 @@ import { attachModals } from './ui/modals.js';
 import { attachWarView } from './ui/war-view.js';
 import { attachTutorial } from './ui/tutorial.js';
 import { attachSettings } from './ui/settings.js';
+import { installAudioEngine } from './ui/audio.js';
 
 async function boot() {
   const root = document.getElementById('app');
   try {
+    installAudioEngine();
     const bundle = await loadContent('.');
     const app = createApp(root, bundle);
     attachPanels(app);

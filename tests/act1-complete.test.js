@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import * as E from '../src/engine/index.js';
 import { buildContentBundle, getSeasonNews } from '../src/content/loader.js';
 import { pickTutorialKey, TUTORIAL_TIPS } from '../src/ui/tutorial.js';
+import { CUSTOM_MUSIC_IDS, resolveMusicUrl, TRACK_PROFILES } from '../src/ui/audio.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -86,6 +87,37 @@ test('Task 12: all 10 music tracks and 36 SFX files from catalog.json exist and 
     const stat = fs.statSync(fp);
     assert.ok(stat.size > 512, `SFX file too small/empty: ${key}.mp3 (${stat.size} bytes)`);
   }
+});
+
+test('Audio mix: custom 7 Act 1 tracks exist in audio/music/ with locked gains, 6000 Hz low-pass, and 20-60s breathing pause', () => {
+  assert.equal(CUSTOM_MUSIC_IDS.length, 7);
+  for (const id of CUSTOM_MUSIC_IDS) {
+    const url = resolveMusicUrl(id);
+    assert.equal(url, `./audio/music/${id}.mp3`);
+    const fp = path.join(ROOT, 'audio/music', `${id}.mp3`);
+    assert.ok(fs.existsSync(fp), `Missing custom music file: ${fp}`);
+    assert.ok(fs.statSync(fp).size > 100_000, `Custom music too small: ${id}.mp3`);
+  }
+  assert.equal(resolveMusicUrl('court'), './game-kit/audio/music/court.mp3');
+
+  assert.equal(TRACK_PROFILES.city.gain, 0.2);
+  assert.equal(TRACK_PROFILES.winter.gain, 0.4);
+  assert.equal(TRACK_PROFILES.title.gain, 0.45);
+  assert.equal(TRACK_PROFILES.battle.gain, 0.5);
+  assert.equal(TRACK_PROFILES.boss.gain, 0.5);
+  assert.equal(TRACK_PROFILES.glory.gain, 0.5);
+  assert.equal(TRACK_PROFILES.sorrow.gain, 0.4);
+
+  assert.equal(TRACK_PROFILES.city.lowpassHz, 6000);
+  assert.equal(TRACK_PROFILES.winter.lowpassHz, 6000);
+  assert.equal(TRACK_PROFILES.city.fadeIn, 3.0);
+  assert.equal(TRACK_PROFILES.winter.fadeIn, 3.0);
+  assert.equal(TRACK_PROFILES.city.gapMin, 20);
+  assert.equal(TRACK_PROFILES.city.gapMax, 60);
+  assert.equal(TRACK_PROFILES.winter.gapMin, 20);
+  assert.equal(TRACK_PROFILES.winter.gapMax, 60);
+  assert.equal(TRACK_PROFILES.battle.gapMax, 0);
+  assert.equal(TRACK_PROFILES.boss.gapMax, 0);
 });
 
 test('Task 12: tutorial keys match catalog.json (6 keys + hand.svg) and respect seen/enabled/context rules', () => {

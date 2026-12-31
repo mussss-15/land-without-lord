@@ -4,9 +4,9 @@ import * as E from '../engine/index.js';
 import { icon } from './assets.js';
 
 function getVol() {
-  const v = globalThis.Sound?.vol || { music: 0.6, sfx: 0.9, mute: false };
+  const v = globalThis.Sound?.vol || { music: 1.0, sfx: 0.9, mute: false };
   return {
-    music: Math.round((Number.isFinite(v.music) ? v.music : 0.6) * 100),
+    music: Math.round((Number.isFinite(v.music) ? v.music : 1.0) * 100),
     sfx: Math.round((Number.isFinite(v.sfx) ? v.sfx : 0.9) * 100),
     mute: Boolean(v.mute),
   };
