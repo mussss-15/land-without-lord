@@ -115,11 +115,19 @@ export function renderCityView(S, bundle) {
     .join('');
 
   const flagId = S.diplomacy.lord || 'us';
+  const joinedCount = S.local.villages.filter(v => v.in).length;
+  const openCount = S.local.villages.filter(v => v.in && v.guard < 1).length;
+  const stageBadge =
+    S.year >= 1352
+      ? `${S.tier >= 2 ? 'ป้อม' : 'หมู่บ้าน'} · เข้าร่วม ${joinedCount}/5${openCount ? ` · โล่ง ${openCount}` : ''}`
+      : S.tier >= 2
+        ? 'ป้อม'
+        : 'หมู่บ้าน';
   return `
     <div class="city-area">
       <div class="city-flag" aria-hidden="true">
         <span data-flag="${flagId}" data-flag-size="28"></span>
-        <span>${S.tier >= 2 ? 'ป้อม' : 'หมู่บ้าน'}</span>
+        <span>${stageBadge}</span>
       </div>
       <div class="city-fit">
         ${sliceSvg(renderCityScene(S))}

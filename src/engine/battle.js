@@ -640,10 +640,49 @@ export function settleBattle(S, battleSpec, res) {
   // จับนายทัพแล้วสู้
   if (where === 'arrest') {
     o.officerId = spec.officerId ?? null;
+    const off = (S.officers?.list || []).find(x => x.id === spec.officerId);
+    if (off) {
+      if (res.win) {
+        off.status = 'arrested';
+        off.omen.active = false;
+        off.omen.left = 0;
+      } else {
+        off.status = 'left';
+        off.lastSayKey = 'leave';
+      }
+    }
     trimJobs(S);
     return o;
   }
 
   trimJobs(S);
   return o;
+}
+
+// เตรียมศึกจับกุมนายทัพที่ขัดขืน (เรียกหลัง arrestOfficer คืน resisted: true)
+export function createArrestBattleSpec(S, officer, warEngine = globalThis.War?.Engine) {
+  if (!warEngine) throw new Error('War.Engine is not loaded');
+  const rebels = Math.max(12, R(Math.min(officer.men || 30, S.home.men * 0.45) * enemyScale(S)));
+  const loyalMen = Math.max(C.minFightMen, homeMen(S) - Math.min(R(rebels * 0.5), Math.max(0, homeMen(S) - C.minFightMen)));
+  const foeUnits = warEngine.muster(
+    S.home.built.barracks ? ['spear', 'militia', 'hunter'] : ['bamboo', 'fork', 'sling'],
+    rebels,
+    S.seed * 7 + officer.id * 19 + S.done,
+  );
+  return {
+    where: 'arrest',
+    field: S.home.built.earthwall ? 'rampart' : 'village',
+    season: SEASON_KEYS[S.q],
+    tier: S.tier,
+    know: true,
+    men: splitLanes(loyalMen),
+    ord: ['hold', 'hold', 'hold'],
+    foe: foeUnits,
+    foeTotal: foeUnits.reduce((a, u) => a + u[1], 0),
+    targetVillageId: null,
+    attacker: 'bandit',
+    officerId: officer.id,
+    seed: S.seed * 19 + S.done * 11 + officer.id,
+    maxRounds: 6,
+  };
 }

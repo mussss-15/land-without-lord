@@ -232,6 +232,273 @@ function renderDevTab(app) {
   `;
 }
 
+const SPECIALTY_TH = Object.freeze({
+  combat: 'นำทัพรบ',
+  admin: 'คุมงานเมือง',
+  diplomacy: 'การทูต',
+  supply: 'ส่งกำลังเสบียง',
+});
+
+const OFFICER_STATUS_TH = Object.freeze({
+  active: 'ประจำการ',
+  left: 'ลาออกแล้ว',
+  arrested: 'ถูกจับกุม',
+  betrayed: 'แปรพักตร์',
+});
+
+function officerExpr(o) {
+  const k = o.lastSayKey;
+  if (k === 'got' || k === 'saved') return 'happy';
+  if (k === 'hungry' || k === 'stripped' || k === 'false-arrest' || k === 'fight-arrest' || k === 'betray') return 'angry';
+  if (k === 'ignored' || k === 'moved' || k === 'friend-dead' || k === 'leave' || o.rewardDue?.length) return 'sad';
+  return 'neutral';
+}
+
+function renderVillagesSection(app) {
+  const S = app.S;
+  if (S.year < 1352) return '';
+  const joined = S.local.villages.filter(v => v.in);
+  const openList = joined.filter(v => v.guard < 1);
+  const baseMen = E.homeMen(S);
+
+  const cardsHtml = S.local.villages
+    .map(v => {
+      const isSelected = app.selectedVillage === v.id;
+      const isUnguarded = v.in && v.guard < 1;
+      const isRestless = v.in && v.bySword > 0 && v.guard < E.FORT.forceGuard;
+      const cardCls = ['vill-card', isSelected ? 'selected' : '', isUnguarded || isRestless ? 'unguarded' : '']
+        .filter(Boolean)
+        .join(' ');
+      const remSword = v.bySword > 0 ? Math.max(1, E.FORT.bySwordMax - v.bySword + 1) : 0;
+
+      const badges = [];
+      if (v.in) {
+        badges.push('<span class="badge us">เข้าร่วมแล้ว</span>');
+        if (v.guard < 1) {
+          badges.push('<span class="badge warn">โล่ง! ไม่มีทหารเฝ้า</span>');
+        } else {
+          badges.push(`<span class="badge">เฝ้าอยู่ ${N(v.guard)} คน</span>`);
+        }
+        if (v.bySword > 0) {
+          badges.push(
+            `<span class="badge warn">ยึดด้วยกำลัง · เหลือ ${remSword} ฤดู${v.guard < E.FORT.forceGuard ? ` (ต้องเฝ้า ≥ ${E.FORT.forceGuard})` : ''}</span>`,
+          );
+        }
+      } else {
+        badges.push(
+          v.trust >= E.FORT.join
+            ? '<span class="badge us">ไว้ใจครบ · เข้าร่วมสิ้นฤดูนี้</span>'
+            : '<span class="badge">ยังไม่เข้าร่วม</span>',
+        );
+        if (v.proud) badges.push('<span class="badge gold">ป้อมตระกูล · ไว้ใจขึ้นครึ่งเดียว</span>');
+        if (v.guard > 0) badges.push(`<span class="badge us">คุ้มครองอยู่ ${N(v.guard)} คน</span>`);
+      }
+
+      const metaLine = [
+        `คน ${N(v.pop)}`,
+        `นา ${N(v.land)} หมู่`,
+        `ข้าว ${N(v.rice)} สือ`,
+        v.silver ? `เงิน +${N(v.silver)} ตำลึง/ฤดู` : '',
+        !v.in ? `กำลังป้องกัน ${N(v.own)} คน` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
+      let bodyHtml = '';
+      if (!v.in) {
+        const trustClamped = Math.max(0, v.trust);
+        const pct = Math.min(100, Math.round((trustClamped / E.FORT.join) * 100));
+        const protErr = E.canProtectVillage(S, v.id);
+        const aidErr = E.canAidVillage(S, v.id);
+        const forceErr = E.canForceVillage(S, v.id);
+
+        bodyHtml = `
+          <div class="vill-trust">
+            <span>ความไว้ใจ <b>${Number(trustClamped.toFixed(2))} / ${E.FORT.join}</b></span>
+            <div class="g-bar gold" style="--v:${pct}%"><i></i></div>
+          </div>
+          <div class="vill-actions">
+            ${
+              v.guard > 0
+                ? `<button type="button" class="g-btn paper" data-vill-recall="${v.id}">เรียกทหาร ${N(v.guard)} คนกลับ<small>ฟรี</small></button>`
+                : `<button type="button" class="g-btn" data-vill-protect="${v.id}"${protErr ? ' disabled' : ''}>${protErr || `ส่งทหารเฝ้า ${E.FORT.guard} คน`}${protErr ? '' : '<small>ใช้ 1 คำสั่ง</small>'}</button>`
+            }
+            <button type="button" class="g-btn gold" data-vill-aid="${v.id}"${aidErr ? ' disabled' : ''}>${aidErr || `แจกข้าว ${E.FORT.aid} สือ`}${aidErr ? '' : '<small>ใช้ 1 คำสั่ง</small>'}</button>
+            <button type="button" class="g-btn danger" data-vill-force="${v.id}"${forceErr ? ' disabled' : ''}>${forceErr || 'ยกทัพยึด'}${forceErr ? '' : '<small>ใช้ 1 คำสั่ง</small>'}</button>
+          </div>
+        `;
+      } else {
+        const maxGuard = v.guard + baseMen;
+        const quickMid = v.bySword > 0 ? E.FORT.forceGuard : 25;
+        bodyHtml = `
+          ${sliderHtml(
+            `sl-vg-${v.id}`,
+            maxGuard,
+            v.guard,
+            `กำลังเฝ้าหมู่บ้าน (ฟรี)`,
+            `vg-${v.id}`,
+          )}
+          <div class="seg" style="margin-top:4px">
+            <button type="button" data-vill-guard="${v.id},0" aria-pressed="${v.guard === 0}">ถอน (0)</button>
+            <button type="button" data-vill-guard="${v.id},${E.FORT.guard}" aria-pressed="${v.guard === E.FORT.guard}"${maxGuard < E.FORT.guard ? ' disabled' : ''}>เฝ้า ${E.FORT.guard}</button>
+            <button type="button" data-vill-guard="${v.id},${quickMid}" aria-pressed="${v.guard === quickMid}"${maxGuard < quickMid ? ' disabled' : ''}>${v.bySword > 0 ? `คุมแน่น ${quickMid}` : `เฝ้า ${quickMid}`}</button>
+          </div>
+          ${isUnguarded ? '<p class="warn" style="margin:4px 0 0">หมู่บ้านนี้ไม่มีทหารเฝ้า โจรและกองหาเสบียงจะเล็งที่นี่ก่อน</p>' : ''}
+          ${isRestless ? `<p class="warn" style="margin:4px 0 0">บ้านที่ยึดด้วยกำลังมีโอกาสลุกฮือถ้าทหารเฝ้าต่ำกว่า ${E.FORT.forceGuard} คน</p>` : ''}
+        `;
+      }
+
+      return `
+        <div class="${cardCls}" id="vill-${v.id}" data-village-card="${v.id}">
+          <div class="vill-head">
+            <b>${E.villageName(v.id)}</b>
+            <div class="badge-row">${badges.join('')}</div>
+          </div>
+          <p class="vill-meta">${metaLine}</p>
+          ${bodyHtml}
+        </div>
+      `;
+    })
+    .join('');
+
+  return `
+    <h3 id="sec-villages">ห้าหมู่บ้านรอบข้าง <span>เข้าร่วมแล้ว ${joined.length}/5 แห่ง</span></h3>
+    ${
+      openList.length > 0
+        ? `<p class="left-box warn" id="warn-unguarded">หมู่บ้านโล่งไม่มีทหารเฝ้า: ${openList.map(v => E.villageName(v.id)).join(', ')} — แบ่งทหารไปเฝ้าได้ฟรีด้านล่าง</p>`
+        : ''
+    }
+    <div class="seg" aria-label="เลือกหมู่บ้านด่วน">
+      ${S.local.villages
+        .map(v => {
+          const mark = v.in ? (v.guard < 1 ? ' !' : ' ✓') : '';
+          return `<button type="button" data-vill-select="${v.id}" aria-pressed="${app.selectedVillage === v.id}">${E.villageName(v.id)}${mark}</button>`;
+        })
+        .join('')}
+    </div>
+    ${cardsHtml}
+  `;
+}
+
+function renderOfficersSection(app) {
+  const S = app.S;
+  if (!S.officers?.list?.length) return '';
+  const disOrder = S.home.orders < 1 ? ' disabled' : '';
+  const joinedVillages = S.local.villages.filter(v => v.in);
+
+  const cards = S.officers.list
+    .map(o => {
+      const portrait = npcPortrait(o.role, o.seed, officerExpr(o));
+      const locName = o.location === 'home' ? 'ฐานหลัก' : E.villageName(o.location);
+      const specName = SPECIALTY_TH[o.specialty] || o.specialty;
+      const statusText = OFFICER_STATUS_TH[o.status] || o.status;
+      const isActive = o.status === 'active';
+
+      const sayEntry = o.lastSayKey
+        ? formatEntry(
+            app.bundle,
+            'say',
+            o.lastSayKey,
+            { name: o.name },
+            { year: S.year, want: o.want, seed: S.seed + o.ledger.length },
+          )
+        : null;
+      const quote =
+        sayEntry?.text ||
+        (o.rewardDue?.length
+          ? 'ศึกที่ผ่านมาทหารทุกคนสู้เต็มที่ รอดูว่านายท่านจะว่าอย่างไร'
+          : 'พร้อมนำทหารประจำรับคำสั่ง ขอเพียงข้าวทัพไม่ขาด');
+
+      // แสดงเฉพาะ 3 รายการล่าสุดของบัญชีใจเป็นประโยคไทย ห้ามแสดงตัวเลขคะแนนเด็ดขาด (OFFICERS.md)
+      const recent = E.recentLedgerSentences(o, 3);
+      const ledgerHtml = recent.length
+        ? recent.map(it => `<li>ฤดู${E.SEASONS[it.q]} ${it.y}: ${it.text}</li>`).join('')
+        : '<li>ยังไม่มีเรื่องค้างคาในใจ</li>';
+
+      const moveTargets = [
+        { id: 'home', th: 'ฐานหลัก' },
+        ...joinedVillages.map(v => ({ id: v.id, th: E.villageName(v.id) })),
+      ].filter(d => d.id !== o.location);
+
+      let controlsHtml = '';
+      if (isActive) {
+        const silverCost = E.rewardCost(o, 'เงิน');
+        controlsHtml = `
+          ${
+            !o.wantKnown
+              ? `<button type="button" class="g-btn paper full-btn" data-off-investigate="${o.id}"${disOrder} style="margin-bottom:8px">${oneOrderLabel('สืบดูว่าต้องการอะไร')}</button>`
+              : ''
+          }
+          <div class="off-subhead">ให้รางวัล (ใช้ 1 คำสั่ง)</div>
+          <div class="seg">
+            ${E.WANT.map(kind => {
+              const cost = E.rewardCost(o, kind);
+              const noSilver = cost > 0 && S.home.silver < cost;
+              const label = kind === 'เงิน' ? `เงิน (${N(cost)} ตำลึง)` : kind === 'ยศ' ? `ยศ (ขั้น ${o.rank + 1})` : kind;
+              return `<button type="button" data-off-reward="${o.id},${kind}"${noSilver || S.home.orders < 1 ? ' disabled' : ''}>${label}</button>`;
+            }).join('')}
+          </div>
+          ${
+            moveTargets.length > 0
+              ? `<div class="off-subhead">ย้ายที่ประจำการ (ใช้ 1 คำสั่ง)</div>
+                 <div class="seg">
+                   ${moveTargets
+                     .map(
+                       d =>
+                         `<button type="button" data-off-move="${o.id},${d.id}"${disOrder}>ย้ายไป${d.th}</button>`,
+                     )
+                     .join('')}
+                 </div>`
+              : ''
+          }
+          <div class="two-col-btns" style="margin-top:6px">
+            <button type="button" class="g-btn paper" data-off-strip="${o.id}"${o.men < 10 ? ' disabled' : disOrder}>${oneOrderLabel('ลดทหารในมือ')}</button>
+            <button type="button" class="g-btn danger" data-off-arrest="${o.id}"${disOrder}>${oneOrderLabel('จับกุม')}</button>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="officer-card" id="officer-${o.id}" data-officer-id="${o.id}">
+          <div class="speaker-box">
+            ${portrait.svg}
+            <div style="flex:1;min-width:0">
+              <div class="vill-head" style="margin-bottom:2px">
+                <b>${o.name}</b>
+                <span class="badge ${isActive ? 'us' : 'warn'}">${statusText}</span>
+              </div>
+              <small>${portrait.job} · ถนัด${specName} · ขั้น ${o.rank}</small>
+              <small>ประจำที่: ${locName} · ทหารในมือ ${N(o.men)} คน</small>
+              ${
+                S.tier >= 2 && isActive && o.location === 'home'
+                  ? '<span class="badge gold" style="margin-top:4px">นำทัพได้โบนัสแม่ทัพ</span>'
+                  : ''
+              }
+            </div>
+          </div>
+          <p class="off-quote">“${quote}”</p>
+          <ul class="kv">
+            <li>ความต้องการ <b>${o.wantKnown ? o.want : 'ยังไม่รู้ (อยู่ครบ 1 ปีหรือสืบ)'}</b></li>
+          </ul>
+          ${
+            isActive && o.rewardDue?.length > 0
+              ? `<p class="warn">เพิ่งนำทัพชนะศึก รอรับรางวัล (เหลือ ${Math.min(...o.rewardDue)} ฤดู)</p>`
+              : ''
+          }
+          <div class="off-subhead">เรื่องในใจล่าสุด</div>
+          <ul class="off-ledger">${ledgerHtml}</ul>
+          ${controlsHtml}
+        </div>
+      `;
+    })
+    .join('');
+
+  return `
+    <h3 id="sec-officers">นายทัพประจำกอง</h3>
+    ${cards}
+  `;
+}
+
 function renderArmyTab(app) {
   const S = app.S;
   const maxRec = E.recruitMax(S);
@@ -260,10 +527,15 @@ function renderArmyTab(app) {
 
   return `
     <h2>แผนที่และทัพ</h2>
-    <div class="map-box" id="sec-map">${mapSvg}</div>
+    <div class="map-box" id="sec-map" data-map-tier="${mapTier}" data-selected="${app.selectedVillage || ''}">${mapSvg}</div>
+    ${
+      S.year >= 1352
+        ? '<p class="map-hint">แตะจุดหมู่บ้านบนแผนที่หรือเลือกจากรายการด้านล่าง (สีเขียวขอบทอง = เข้าร่วมแล้ว)</p>'
+        : ''
+    }
     <ul class="kv">
       <li>ทหารทั้งหมด <b>${N(S.home.men)} คน</b></li>
-      <li>เฝ้าฐาน / เฝ้าหมู่บ้าน <b>${N(E.homeMen(S))} / ${N(E.totalVillageGuards(S))} คน</b></li>
+      <li>เฝ้าฐาน / เฝ้าหมู่บ้าน <b data-live="army-split">${N(E.homeMen(S))} / ${N(E.totalVillageGuards(S))} คน</b></li>
       <li>อาวุธครบมือ <b>${N(S.home.arms)} ชุด (${weaponLabel})</b></li>
       <li>การฝึก <b>${vetLabel}</b></li>
       ${
@@ -299,6 +571,8 @@ function renderArmyTab(app) {
         : ''
     }
 
+    ${renderVillagesSection(app)}
+    ${renderOfficersSection(app)}
     ${extraArmyHtml}
   `;
 }
@@ -485,7 +759,23 @@ export function attachPanels(app) {
     setLive('draft', `ส่ง ${N(S.local.draft)} คน`);
     setLive('send', `ส่ง ${N(S.local.send)} สือ`);
     setLive('sendR', `ส่ง ${N(S.local.sendR)} สือ`);
+    setLive('army-split', `${N(E.homeMen(S))} / ${N(E.totalVillageGuards(S))} คน`);
+    for (const v of S.local.villages) {
+      setLive(`vg-${v.id}`, `เฝ้า ${N(v.guard)} คน (ฐานเหลือ ${N(E.homeMen(S))} คน)`);
+    }
   };
+
+  function selectVillageAndScroll(a, vid) {
+    a.selectedVillage = vid;
+    a.playSfx('click');
+    a.render(true);
+    const card = document.getElementById(`vill-${vid}`);
+    if (card) {
+      card.scrollIntoView({ block: 'nearest' });
+      card.classList.add('lit');
+      setTimeout(() => card.classList.remove('lit'), 1200);
+    }
+  }
 
   const prevInput = app.hooks.onInput;
   app.hooks.onInput = (a, e) => {
@@ -502,6 +792,14 @@ export function attachPanels(app) {
       t.value = String(S.home.jobs[k]);
       const outEl = document.getElementById(`out-j-${k}`);
       if (outEl) outEl.textContent = String(S.home.jobs[k]);
+      a.updateLive();
+      return true;
+    }
+    if (id.startsWith('sl-vg-')) {
+      const vid = id.slice(6);
+      E.setVillageGuard(S, vid, v);
+      const vill = E.getVillage(S, vid);
+      if (vill) t.value = String(vill.guard);
       a.updateLive();
       return true;
     }
@@ -546,7 +844,7 @@ export function attachPanels(app) {
   const prevChange = app.hooks.onChange;
   app.hooks.onChange = (a, e) => {
     if (prevChange?.(a, e)) return true;
-    if (/^(j-|sl-(draft|send|send-r))/.test(e.target.id)) {
+    if (/^(j-|sl-(draft|send|send-r|vg-))/.test(e.target.id)) {
       a.render(true);
       return true;
     }
@@ -556,8 +854,25 @@ export function attachPanels(app) {
   const prevClick = app.hooks.onClick;
   app.hooks.onClick = (a, e, btn) => {
     if (prevClick?.(a, e, btn)) return true;
-    if (!btn) return false;
     const S = a.S;
+
+    // แตะจุดบนแผนที่ SVG (War.Map.svg ขั้น 2 ในปี 1352+) เพื่อเลือกหมู่บ้านทั้ง 5
+    const mapHit = !btn && e.target.closest?.('#sec-map .nd[data-id], #sec-map .rg[data-id]');
+    if (mapHit && S?.year >= 1352) {
+      const placeId = mapHit.getAttribute('data-id');
+      if (E.getVillage(S, placeId)) {
+        selectVillageAndScroll(a, placeId);
+      } else {
+        const node = globalThis.War?.Map?.info?.(2)?.by?.[placeId];
+        if (node) {
+          a.playSfx('click');
+          a.toast(placeId === 'home' ? `${S.player.name || 'ฐานหลัก'} (ฐานของเรา)` : `${node.th} — ${node.d}`);
+        }
+      }
+      return true;
+    }
+
+    if (!btn) return false;
 
     if (btn.dataset.goFix) {
       const [tabId, secId] = btn.dataset.goFix.split(',');
@@ -644,6 +959,105 @@ export function attachPanels(app) {
       }
       return true;
     }
+
+    // ---------- จัดการห้าหมู่บ้านรอบข้าง (ข้อ 11) ----------
+    if (btn.dataset.villSelect) {
+      selectVillageAndScroll(a, btn.dataset.villSelect);
+      return true;
+    }
+    if (btn.dataset.villProtect) {
+      const vid = btn.dataset.villProtect;
+      a.selectedVillage = vid;
+      a.runAction(E.protectVillage(S, vid), `ส่งทหารไปคุ้มครอง ${E.villageName(vid)} แล้ว`, 'march');
+      return true;
+    }
+    if (btn.dataset.villRecall) {
+      const vid = btn.dataset.villRecall;
+      a.selectedVillage = vid;
+      a.runAction(E.setVillageGuard(S, vid, 0), `เรียกทหารจาก ${E.villageName(vid)} กลับฐานแล้ว`, 'click');
+      return true;
+    }
+    if (btn.dataset.villAid) {
+      const vid = btn.dataset.villAid;
+      a.selectedVillage = vid;
+      a.runAction(E.aidVillage(S, vid), `ส่งข้าว ${E.FORT.aid} สือช่วย ${E.villageName(vid)} แล้ว`, 'rice');
+      return true;
+    }
+    if (btn.dataset.villForce) {
+      const vid = btn.dataset.villForce;
+      a.selectedVillage = vid;
+      const prep = E.createForceVillageBattleSpec(S, vid, globalThis.War?.Engine);
+      if (!prep.ok) {
+        a.playSfx('error');
+        a.toast(prep.error);
+        return true;
+      }
+      a.hooks.launchOffensiveBattle?.(a, prep.spec);
+      return true;
+    }
+    if (btn.dataset.villGuard) {
+      const [vid, nStr] = btn.dataset.villGuard.split(',');
+      a.selectedVillage = vid;
+      const err = E.setVillageGuard(S, vid, Number(nStr));
+      a.runAction(err, `ปรับทหารเฝ้า ${E.villageName(vid)} เป็น ${N(E.getVillage(S, vid)?.guard || 0)} คน`, 'click');
+      return true;
+    }
+
+    // ---------- จัดการนายทัพ (ข้อ 11) ----------
+    if (btn.dataset.offInvestigate) {
+      const oid = Number(btn.dataset.offInvestigate);
+      const ok = a.runAction(E.investigateOfficer(S, oid), '', 'page');
+      if (ok) {
+        const off = E.getOfficer(S, oid);
+        if (off) a.toast(`สืบรู้แล้วว่า ${off.name} ต้องการ "${off.want}"`);
+      }
+      return true;
+    }
+    if (btn.dataset.offReward) {
+      const [idStr, kind] = btn.dataset.offReward.split(',');
+      const oid = Number(idStr);
+      const off = E.getOfficer(S, oid);
+      a.runAction(
+        E.rewardOfficer(S, oid, kind),
+        `ให้รางวัล (${kind}) แก่ ${off?.name || 'นายทัพ'} แล้ว`,
+        kind === 'เงิน' ? 'coin' : 'stamp',
+      );
+      return true;
+    }
+    if (btn.dataset.offMove) {
+      const [idStr, dest] = btn.dataset.offMove.split(',');
+      const oid = Number(idStr);
+      const off = E.getOfficer(S, oid);
+      const destName = dest === 'home' ? 'ฐานหลัก' : E.villageName(dest);
+      a.runAction(E.moveOfficer(S, oid, dest), `ย้าย ${off?.name || 'นายทัพ'} ไปประจำที่${destName}แล้ว`, 'march');
+      return true;
+    }
+    if (btn.dataset.offStrip) {
+      const oid = Number(btn.dataset.offStrip);
+      const off = E.getOfficer(S, oid);
+      const nextMen = Math.max(0, Math.floor((off?.men || 0) / 2));
+      a.runAction(E.stripOfficer(S, oid, nextMen), `ลดทหารในมือ ${off?.name || 'นายทัพ'} เหลือ ${N(nextMen)} คน`, 'click');
+      return true;
+    }
+    if (btn.dataset.offArrest) {
+      const oid = Number(btn.dataset.offArrest);
+      const res = E.arrestOfficer(S, oid);
+      if (!res.ok) {
+        a.playSfx('error');
+        a.toast(res.error);
+        return true;
+      }
+      if (res.resisted && a.hooks.launchOffensiveBattle) {
+        a.toast(`${res.officer.name} ขัดขืนการจับกุม!`);
+        a.hooks.launchOffensiveBattle(a, E.createArrestBattleSpec(S, res.officer, globalThis.War?.Engine));
+        return true;
+      }
+      a.playSfx('stamp');
+      a.toast(`จับกุม ${res.officer.name} เรียบร้อยแล้ว`);
+      a.render(true);
+      return true;
+    }
+
     if (btn.id === 'btn-end-cancel') {
       a.playSfx('click');
       a.mobilePanelOpen = false;

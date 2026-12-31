@@ -627,6 +627,9 @@ button:focus-visible, input:focus-visible {
 
 .two-col-btns .g-btn, .full-btn {
   width: 100%;
+  flex-direction: column;
+  gap: 0;
+  padding: 4px 8px;
 }
 
 .cal {
@@ -1011,11 +1014,21 @@ button:focus-visible, input:focus-visible {
   cursor: pointer;
 }
 
+.map-hint {
+  font-size: 13px;
+  color: #5d4a2f;
+  margin: -4px 0 8px;
+}
+
 .vill-card, .officer-card {
   border: 2px solid var(--ink);
   background: var(--paper2);
   padding: 10px;
   margin-bottom: 10px;
+}
+
+.vill-card.unguarded {
+  border-left: 6px solid var(--red);
 }
 
 .vill-card.selected {
@@ -1026,9 +1039,68 @@ button:focus-visible, input:focus-visible {
 .vill-head {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  gap: 8px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
   margin-bottom: 6px;
+}
+
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.vill-meta {
+  font-size: 13.5px;
+  color: #4b3a24;
+  margin: 0 0 6px;
+}
+
+.vill-trust {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 8px;
+  font-size: 13.5px;
+}
+
+.vill-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.vill-actions .g-btn {
+  width: 100%;
+  min-width: 0;
+  padding: 2px 4px;
+  font-size: 13px;
+  flex-direction: column;
+  gap: 0;
+}
+
+.off-quote {
+  margin: 6px 0 8px;
+  padding: 7px 10px;
+  background: var(--paper);
+  border-left: 4px solid var(--gold2);
+  font-style: italic;
+}
+
+.off-subhead {
+  font: 700 13.5px/1.3 var(--head);
+  color: #5d4a2f;
+  margin: 8px 0 4px;
+}
+
+.off-ledger {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  font-size: 14px;
+}
+
+.off-ledger li {
+  margin-bottom: 3px;
 }
 
 .badge {
@@ -1175,6 +1247,12 @@ button:focus-visible, input:focus-visible {
     padding: 4px;
     font-size: 13px;
     white-space: nowrap;
+  }
+  .vill-actions {
+    grid-template-columns: 1fr 1fr;
+  }
+  .vill-actions .g-btn:last-child {
+    grid-column: 1 / -1;
   }
 }
 
