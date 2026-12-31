@@ -218,6 +218,10 @@ export function attachWarView(app) {
     if (intel) intel.innerHTML = renderIntelHtml(ab);
     const ctrl = document.getElementById('war-ctrl');
     if (ctrl) ctrl.innerHTML = renderControlsHtml(ab);
+    const tutHost = document.getElementById('tut-host');
+    if (tutHost && a.hooks.renderTutorial) {
+      tutHost.innerHTML = a.hooks.renderTutorial(a);
+    }
   }
 
   async function runRounds(a, maxSteps, ord, trick = null) {

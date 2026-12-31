@@ -1130,16 +1130,22 @@ button:focus-visible, input:focus-visible {
   padding: 10px 12px;
   display: grid;
   gap: 8px;
+  color: var(--ink);
+}
+
+.tut-card.in-war {
+  top: 52px;
+  bottom: auto;
 }
 
 .tut-top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
 }
 
 .tut-img {
-  width: 96px;
+  width: 86px;
   flex: none;
   border: 2px solid var(--ink);
   background: var(--paper);
@@ -1151,10 +1157,44 @@ button:focus-visible, input:focus-visible {
   height: auto;
 }
 
+.tut-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tut-body b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 700 15px/1.25 var(--head);
+  margin-bottom: 4px;
+}
+
+.tut-body p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
 .tut-hand {
-  width: 32px;
-  height: 32px;
+  width: 24px;
+  height: 24px;
+  flex: none;
   vertical-align: middle;
+}
+
+.tut-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.tut-actions .g-btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 2px 6px;
+  font-size: 13.5px;
 }
 
 /* ---------- จอใหญ่ (861px–1200px+): สองคอลัมน์เคียงกัน ---------- */

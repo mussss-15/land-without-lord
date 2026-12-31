@@ -220,10 +220,12 @@ export function createApp(rootEl, bundle) {
 
     save();
 
+    const tutorialHtml = app.hooks.renderTutorial ? app.hooks.renderTutorial(app) : '';
+
     // หากกำลังอยู่ในหน้าศึกสามแนว (ข้อ 10)
     if (S.activeBattle && app.hooks.renderWar) {
       stopFlagLoop();
-      rootEl.innerHTML = app.hooks.renderWar(app);
+      rootEl.innerHTML = `${app.hooks.renderWar(app)}<div id="tut-host">${tutorialHtml}</div>`;
       app.hooks.mountWar?.(app);
       syncSeasonMusic(S);
       return;
@@ -236,7 +238,6 @@ export function createApp(rootEl, bundle) {
 
     const panelBody = app.hooks.renderPanel ? app.hooks.renderPanel(app) : renderDefaultPanel();
     const overlayHtml = app.hooks.renderOverlay ? app.hooks.renderOverlay(app) : '';
-    const tutorialHtml = app.hooks.renderTutorial ? app.hooks.renderTutorial(app) : '';
 
     rootEl.innerHTML = `
       <div class="game-shell">
@@ -257,7 +258,7 @@ export function createApp(rootEl, bundle) {
           </div>
         </aside>
         ${overlayHtml}
-        ${tutorialHtml}
+        <div id="tut-host">${tutorialHtml}</div>
       </div>
     `;
 
