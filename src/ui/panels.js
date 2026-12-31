@@ -109,8 +109,22 @@ export function renderChronicleHtml(S, bundle) {
     .join('');
 }
 
+function renderSubtabsHtml(group, activeId, items) {
+  return `
+    <div class="subtabs" role="tablist" aria-label="หมวดย่อย">
+      ${items
+        .map(
+          ([id, label, alert]) =>
+            `<button type="button" role="tab" data-subtab="${group},${id}" aria-selected="${activeId === id}">${label}${alert ? '<i class="subtab-dot" aria-hidden="true"></i>' : ''}</button>`,
+        )
+        .join('')}
+    </div>
+  `;
+}
+
 function renderEcoTab(app) {
   const S = app.S;
+  const sub = app.subtab?.eco || 'jobs';
   const maxStore = Math.max(0, Math.floor(S.home.store));
   const [dealKey, isSell] = app.draft.deal;
   const maxTrade = E.tradeMax(S, dealKey, Boolean(isSell));
@@ -118,73 +132,103 @@ function renderEcoTab(app) {
   app.draft.amt = Math.min(app.draft.amt ?? 0, maxTrade);
   const disOrder = S.home.orders < 1 ? ' disabled' : '';
 
-  const riceBuyPrice = E.price(S, 'rice', false);
-  const priceNote =
-    S.world.modifiers.ricePriceMult > 1 && E.seasonIndex(S) <= S.world.modifiers.ricePriceUntil
-      ? ' (ศึกโพกผ้าแดงทำให้ราคาซื้อข้าวแพงขึ้น 30%)'
-      : S.world.modifiers.saltShortage
-        ? ' (ทางเกลือขาดทำให้ของตลาดแพงขึ้น 10%)'
-        : '';
+  const cal = E.calendar(S);
+  const riceWarn = Boolean(E.runOut(cal) || cal.out.some(x => x.thin > 0.02));
+  const subtabsHtml = renderSubtabsHtml('eco', sub, [
+    ['jobs', 'แรงงาน', false],
+    ['rice', 'คลังข้าว', riceWarn],
+    ['market', 'ตลาด', false],
+  ]);
+
+  let bodyHtml = '';
+  if (sub === 'jobs') {
+    bodyHtml = `
+      <h3 id="sec-jobs">แรงงานชาวบ้าน ${N(S.home.hands)} คน <span data-live="idle"></span></h3>
+      ${Object.entries(E.JOBS)
+        .map(([jobKey, jobLabel]) =>
+          sliderHtml(
+            `j-${jobKey}`,
+            S.home.hands,
+            S.home.jobs[jobKey],
+            `${jobLabel} <output id="out-j-${jobKey}">${S.home.jobs[jobKey]}</output>`,
+            `job-${jobKey}`,
+          ),
+        )
+        .join('')}
+      <details class="help-box">
+        <summary>คู่มือย่อ: ระบบข้าว แรงงาน และวิธีเลี้ยงทหาร</summary>
+        <ul>
+          <li><b>ข้าว 2 กอง:</b> <b>ข้าวชาวบ้าน</b> เลี้ยงราษฎร (0.25 สือ/คน/เดือน) · <b>ข้าวยุ้งหลวง</b> (ตัวเลขแถบบน) เลี้ยงทหารประจำ (0.375 สือ/คน/เดือน) ใช้ส่งส่วย และใช้แจกชาวบ้าน</li>
+          <li><b>เก็บเกี่ยวทุกฤดูเพาะปลูก:</b> กอง <b>ทำนา</b> (แรงงานชาวบ้าน ไม่ใช่ทหาร) ได้ข้าวเข้าคลังทุกสิ้นฤดู <b>ใบไม้ผลิ / ร้อน / ใบไม้ร่วง</b> โดยส่วน <b>ภาษีนา</b> เข้า <b>ยุ้งหลวง</b> ที่เหลือเข้า <b>ข้าวชาวบ้าน</b> · <b>ฤดูหนาว</b> ทำนาไม่ได้ ต้องตุนข้าวและฟืนไว้ล่วงหน้า</li>
+          <li><b>ซื้อขายที่ตลาด:</b> เลื่อนแรงงาน <b>หาบขน</b> ขึ้นก่อน แล้วไปแท็บ <b>ตลาด</b> เพื่อซื้อข้าวเข้ายุ้งหลวงทันที หรือขายข้าว/ไม้/เหล็กแลกเงินได้</li>
+          <li><b>ป่าไม้ &amp; ช่าง:</b> <b>ป่าไม้</b> ตัดไม้ไว้สร้างอาคาร ขายแลกเงิน และเป็น <b>ฟืนหน้าหนาว</b> (คนละ 2 ท่อน) · <b>ช่าง</b> หาเงินและตีอาวุธเมื่อสร้างเตาตีเหล็กแล้ว</li>
+        </ul>
+      </details>
+    `;
+  } else if (sub === 'rice') {
+    const seasonalTaxFlee = S.year >= 1352 && S.q < 3 ? Math.round((S.home.civ * E.FORT.taxFlee[S.home.tax]) / 3) : 0;
+    bodyHtml = `
+      <div id="sec-cal" data-live="cal"></div>
+
+      <h3 id="sec-tax">ภาษีนา (หักเข้ายุ้งหลวงทุกฤดูเพาะปลูก)</h3>
+      <div class="seg">
+        ${E.C.taxNames
+          .map(
+            (name, idx) =>
+              `<button type="button" data-tax="${idx}" id="btn-tax-${idx}" aria-pressed="${S.home.tax === idx}"${S.q === 3 ? ' disabled' : ''}>${name}</button>`,
+          )
+          .join('')}
+      </div>
+      ${seasonalTaxFlee > 0 ? `<p class="warn">ภาษีขั้นนี้จะมีชาวบ้านหนีราว ${N(seasonalTaxFlee)} คนหลังเก็บเกี่ยวฤดูนี้</p>` : ''}
+
+      <h3 id="sec-relief">แจกข้าวจากยุ้งหลวงให้ชาวบ้าน</h3>
+      ${sliderHtml('sl-relief', maxStore, app.draft.relief, 'จำนวนที่จะแจก', 'relief')}
+      <button type="button" class="g-btn full-btn" id="btn-do-relief"${maxStore < 1 ? ' disabled' : disOrder}>${oneOrderLabel('แจกข้าวชาวบ้าน')}</button>
+    `;
+  } else {
+    const itemNames = { rice: 'ข้าว', wood: 'ไม้', iron: 'เหล็ก' };
+    const unitPrice = E.price(S, dealKey, Boolean(isSell));
+    const priceNote =
+      !isSell && dealKey === 'rice' && S.world.modifiers.ricePriceMult > 1 && E.seasonIndex(S) <= S.world.modifiers.ricePriceUntil
+        ? ' (ศึกโพกผ้าแดงทำให้ราคาซื้อข้าวแพงขึ้น 30%)'
+        : !isSell && S.world.modifiers.saltShortage
+          ? ' (ทางเกลือขาดทำให้ของตลาดแพงขึ้น 10%)'
+          : '';
+    bodyHtml = `
+      <h3 id="sec-trade">ตลาดอำเภอ</h3>
+      <p>ราคา${isSell ? 'ขาย' : 'ซื้อ'}${itemNames[dealKey]}ฤดูนี้ ${unitPrice.toFixed(3).replace(/0$/, '')} ตำลึง/${UNITS[dealKey]}${priceNote} · <b>ข้าวที่ซื้อจะเข้ายุ้งหลวงทันที</b></p>
+      ${sliderHtml(
+        'j-haul',
+        S.home.hands,
+        S.home.jobs.haul,
+        `คนหาบขน <output id="out-j-haul">${S.home.jobs.haul}</output>`,
+        'job-haul',
+      )}
+      <div class="seg market-grid">
+        ${[
+          ['rice', 0, 'ซื้อข้าว'],
+          ['rice', 1, 'ขายข้าว'],
+          ['wood', 0, 'ซื้อไม้'],
+          ['wood', 1, 'ขายไม้'],
+          ['iron', 0, 'ซื้อเหล็ก'],
+          ['iron', 1, 'ขายเหล็ก'],
+        ]
+          .map(
+            ([k, s, label]) =>
+              `<button type="button" data-deal="${k},${s}" aria-pressed="${dealKey === k && isSell === s}">${label}</button>`,
+          )
+          .join('')}
+      </div>
+      ${sliderHtml('sl-amt', maxTrade, app.draft.amt, 'จำนวนซื้อขาย', 'trade')}
+      ${maxTrade < 1 ? '<p class="warn">เลื่อนแถบ "คนหาบขน" ด้านบนขึ้นก่อน หรือตรวจเงิน/ของในคลัง</p>' : ''}
+      <button type="button" class="g-btn full-btn" id="btn-do-trade"${maxTrade < 1 ? ' disabled' : disOrder}>${oneOrderLabel('ส่งคนไปตลาด')}</button>
+    `;
+  }
 
   return `
     <h2>เศรษฐกิจ</h2>
-    <div data-live="cal"></div>
-    <details class="help-box">
-      <summary>คู่มือย่อ: ระบบข้าว แรงงาน และวิธีเลี้ยงทหาร</summary>
-      <ul>
-        <li><b>ข้าว 2 กอง:</b> <b>ข้าวชาวบ้าน</b> เลี้ยงราษฎร (0.25 สือ/คน/เดือน) · <b>ข้าวยุ้งหลวง</b> (ตัวเลขแถบบน) เลี้ยงทหารประจำ (0.375 สือ/คน/เดือน) ใช้ส่งส่วย และใช้แจกชาวบ้าน</li>
-        <li><b>เก็บเกี่ยวปีละครั้ง (เดือน 8 ฤดูใบไม้ร่วง):</b> กอง <b>ทำนา</b> คือจัด<i>แรงงานชาวบ้าน</i> (ไม่ใช่ทหาร) หว่านใบไม้ผลิ → ดูแลหน้าร้อน → เกี่ยวเดือน 8 ข้าวส่วนใหญ่เข้าชาวบ้าน ส่วน <b>ภาษีนา</b> จึงจะเข้ายุ้งหลวง (ฤดูอื่นยุ้งหลวงติดลบเป็นปกติเพราะทหารกินทุกเดือน)</li>
-        <li><b>ถ้ายุ้งหลวงใกล้หมดก่อนเดือน 8:</b> เลื่อนแรงงาน <b>หาบขน</b> ขึ้นก่อน แล้วกด <b>ซื้อข้าวที่ตลาดอำเภอ</b> ข้าวจะเข้ายุ้งหลวงทันที! หาเงินเพิ่มได้จากกอง <b>ช่าง</b></li>
-        <li><b>ไม้ &amp; เหล็ก:</b> <b>ป่าไม้</b> ตัดไม้ไว้สร้างอาคารและเป็น <b>ฟืนหน้าหนาว</b> (คนละ 2 ท่อนในฤดูหนาว) · <b>เหล็ก</b> ให้กองช่างตีอาวุธเมื่อสร้างเตาตีเหล็กแล้ว</li>
-      </ul>
-    </details>
-
-    <h3 id="sec-jobs">แรงงานชาวบ้าน ${N(S.home.hands)} คน <span data-live="idle"></span></h3>
-    ${Object.entries(E.JOBS)
-      .map(([jobKey, jobLabel]) =>
-        sliderHtml(
-          `j-${jobKey}`,
-          S.home.hands,
-          S.home.jobs[jobKey],
-          `${jobLabel} <output id="out-j-${jobKey}">${S.home.jobs[jobKey]}</output>`,
-          `job-${jobKey}`,
-        ),
-      )
-      .join('')}
-
-    <h3 id="sec-tax">ภาษีนา (เข้ายุ้งหลวงตอนเกี่ยวข้าวเดือน 8)</h3>
-    <div class="seg">
-      ${E.C.taxNames
-        .map(
-          (name, idx) =>
-            `<button type="button" data-tax="${idx}" id="btn-tax-${idx}" aria-pressed="${S.home.tax === idx}"${S.q === 3 ? ' disabled' : ''}>${name}</button>`,
-        )
-        .join('')}
-    </div>
-    ${S.year >= 1352 && E.FORT.taxFlee[S.home.tax] > 0 ? `<p class="warn">ภาษีขั้นนี้จะมีชาวบ้านหนีราว ${N(S.home.civ * E.FORT.taxFlee[S.home.tax])} คนหลังเกี่ยวข้าว</p>` : ''}
-
-    <h3 id="sec-relief">แจกข้าวจากยุ้งหลวงให้ชาวบ้าน</h3>
-    ${sliderHtml('sl-relief', maxStore, app.draft.relief, 'จำนวนที่จะแจก', 'relief')}
-    <button type="button" class="g-btn full-btn" id="btn-do-relief"${maxStore < 1 ? ' disabled' : disOrder}>${oneOrderLabel('แจกข้าวชาวบ้าน')}</button>
-
-    <h3 id="sec-trade">ตลาดอำเภอ</h3>
-    <p>ราคาซื้อข้าวฤดูนี้สือละ ${riceBuyPrice.toFixed(2)} ตำลึง${priceNote} · <b>ข้าวที่ซื้อจะเข้ายุ้งหลวงทันที</b> (ใช้เลี้ยงทหารหรือแจกชาวบ้านได้) ต้องจัดคนหาบขนก่อนจึงค้าได้</p>
-    <div class="seg">
-      ${[
-        ['rice', 0, 'ซื้อข้าว'],
-        ['rice', 1, 'ขายข้าว'],
-        ['wood', 0, 'ซื้อไม้'],
-        ['iron', 0, 'ซื้อเหล็ก'],
-      ]
-        .map(
-          ([k, s, label]) =>
-            `<button type="button" data-deal="${k},${s}" aria-pressed="${dealKey === k && isSell === s}">${label}</button>`,
-        )
-        .join('')}
-    </div>
-    ${sliderHtml('sl-amt', maxTrade, app.draft.amt, 'จำนวนซื้อขาย', 'trade')}
-    ${maxTrade < 1 ? '<p class="warn">เลื่อนแถบ "หาบขน" ด้านบนขึ้นก่อน หรือตรวจเงิน/ของในคลัง</p>' : ''}
-    <button type="button" class="g-btn full-btn" id="btn-do-trade"${maxTrade < 1 ? ' disabled' : disOrder}>${oneOrderLabel('ส่งคนไปตลาด')}</button>
+    ${subtabsHtml}
+    ${bodyHtml}
   `;
 }
 
@@ -204,8 +248,8 @@ function renderDevTab(app) {
       <summary>คู่มือย่อ: การก่อสร้าง ฟืนหน้าหนาว และยุ้งฉาง</summary>
       <ul>
         <li><b>การสร้าง:</b> หักไม้และเหล็กทันทีเมื่อกดสั่ง (ยกเลิกในฤดูเดียวกันได้คืนครบ) และต้องจัดแรงงานแถบ <b>คนก่อสร้าง</b> มาช่วยลงแรง งานจะเดินตามจำนวนคนก่อสร้างที่ตั้งไว้</li>
-        <li><b>ไม้และฟืน:</b> หาไม้ได้จากกอง <b>ตัดไม้</b> (หรือซื้อที่ตลาด) · <b>ฤดูหนาว</b>ต้องใช้ฟืนให้ความอบอุ่น ควรเก็บไม้สำรองไว้ก่อนถึงฤดูหนาว</li>
-        <li><b>ยุ้งฉาง:</b> เก็บข้าวยุ้งหลวงได้ตามความจุ หากเก็บเกินตอนเกี่ยวข้าวเดือน 8 ส่วนที่ล้นจะเสียหายครึ่งหนึ่ง</li>
+        <li><b>ไม้และฟืน:</b> หาไม้ได้จากกอง <b>ป่าไม้</b> (หรือซื้อที่ตลาด) · <b>ฤดูหนาว</b>ต้องใช้ฟืนให้ความอบอุ่น ควรเก็บไม้สำรองไว้ก่อนถึงฤดูหนาว</li>
+        <li><b>ยุ้งฉาง:</b> เก็บข้าวยุ้งหลวงได้ตามความจุ หากเก็บเกินตอนเก็บเกี่ยว ส่วนที่ล้นจะเสียหายครึ่งหนึ่ง</li>
       </ul>
     </details>
     ${sliderHtml(
@@ -525,6 +569,13 @@ function renderOfficersSection(app) {
 
 function renderArmyTab(app) {
   const S = app.S;
+  const diploUnlocked = S.year >= 1352;
+  let sub = app.subtab?.army || 'forces';
+  if (!diploUnlocked && sub === 'diplo') {
+    sub = 'forces';
+    if (app.subtab) app.subtab.army = 'forces';
+  }
+
   const maxRec = E.recruitMax(S);
   const maxHire = E.hireMax(S);
   app.draft.rec = Math.min(app.draft.rec ?? 0, maxRec);
@@ -541,71 +592,109 @@ function renderArmyTab(app) {
         ? 'ไม้ไผ่แหลม + สลิง'
         : 'คราดชาวบ้าน + สลิง';
 
-  const mapTier = S.year >= 1352 ? 2 : 1;
-  const mapOwn = S.year >= 1352 ? E.villageMapOwners(S) : {};
-  const mapSvg = globalThis.War.Map.svg(mapTier, E.SEASON_KEYS[S.q], { own: mapOwn })
-    .replace(/width="390" height="560"/, '')
-    .replace(/viewBox="[^"]*"/, mapTier === 2 ? 'viewBox="0 90 390 430"' : 'viewBox="0 30 390 340"');
+  const unguardedWarn = diploUnlocked && S.local.villages.some(v => v.in && v.guard < 1);
+  const officerWarn = S.officers?.list?.some(o => o.status === 'active' && o.rewardDue?.length > 0);
+  const subtabItems = diploUnlocked
+    ? [
+        ['forces', 'กำลังพล', Boolean(officerWarn)],
+        ['diplo', 'การทูต', Boolean(unguardedWarn)],
+        ['map', 'แผนที่', false],
+      ]
+    : [
+        ['forces', 'กำลังพล', false],
+        ['map', 'แผนที่', false],
+      ];
+  const subtabsHtml = renderSubtabsHtml('army', sub, subtabItems);
 
-  const extraArmyHtml = app.hooks.renderArmyExtra ? app.hooks.renderArmyExtra(app) : '';
+  let bodyHtml = '';
+  if (sub === 'forces') {
+    const extraArmyHtml = app.hooks.renderArmyExtra ? app.hooks.renderArmyExtra(app) : '';
+    bodyHtml = `
+      <ul class="kv">
+        <li>ทหารทั้งหมด <b>${N(S.home.men)} คน</b></li>
+        <li>เฝ้าฐาน / เฝ้าหมู่บ้าน <b data-live="army-split">${N(E.homeMen(S))} / ${N(E.totalVillageGuards(S))} คน</b></li>
+        <li>อาวุธครบมือ <b>${N(S.home.arms)} ชุด (${weaponLabel})</b></li>
+        <li>การฝึก <b>${vetLabel}</b></li>
+        ${
+          S.year === 1351
+            ? `<li>โจรที่รู้ <b>${S.local.raided || y1Foes < 12 ? 'ไม่มี' : known ? `${N(y1Foes)} คน` : 'ไม่รู้จำนวนแน่'}</b></li>`
+            : `<li>ค่าจ้างทหารฤดูนี้ <b>${N(E.armyWage(S))} ตำลึง</b></li>`
+        }
+      </ul>
+
+      <h3 id="sec-rec">เรียกอาสาเพิ่ม</h3>
+      ${sliderHtml('sl-rec', maxRec, app.draft.rec, 'จำนวนอาสา', 'rec')}
+      <p>ดึงชาวบ้านออกจากแรงงานทำนามาเป็นทหาร · ทหารกินข้าวจาก <b>ยุ้งหลวง</b> เดือนละ 0.375 สือ/คน (มากกว่าชาวบ้านครึ่งเท่า)</p>
+      <button type="button" class="g-btn full-btn" id="btn-do-rec"${maxRec < 1 ? ' disabled' : disOrder}>${oneOrderLabel('เรียกอาสา')}</button>
+
+      <details class="help-box" style="margin-top:8px">
+        <summary>คู่มือย่อ: อาวุธ การฝึก และค่าเลี้ยงทัพ</summary>
+        <ul>
+          <li><b>อาวุธ:</b> สร้าง <b>เตาตีเหล็ก</b> แล้วจัดคนกอง <b>ช่าง</b> (ใช้เหล็ก 3 ชั่ง/ชุด) เมื่ออาวุธครบอย่างน้อย 60% ของทหาร กองหน้าจะเลื่อนขั้นจากคราดเป็นหอกไผ่ (และเป็นพลหอกเมื่อมี <b>โรงทหาร</b>)</li>
+          <li><b>เสบียงและค่าจ้าง:</b> ทหารกินข้าวยุ้งหลวงทุกเดือน หากยุ้งหลวงหมดทหารจะวางหอกกลับทำนา · ตั้งแต่ปี 2 ทหารที่เกิน 60 คนมีค่าจ้างฤดูละ 0.25 ตำลึง/คน</li>
+        </ul>
+      </details>
+
+      ${
+        S.year >= 1352
+          ? `<h3 id="sec-hire">จ้างทหารแตกทัพ (คนละ ${E.FORT.hire} ตำลึง พร้อมอาวุธ)</h3>
+             ${sliderHtml('sl-hire', maxHire, Math.min(app.draft.hire, maxHire), 'จำนวนจ้าง', 'hire')}
+             <button type="button" class="g-btn full-btn" id="btn-do-hire"${maxHire < E.FORT.hireMin ? ' disabled' : disOrder}>${oneOrderLabel('จ้างทหารแตกทัพ')}</button>`
+          : ''
+      }
+
+      <h3 id="sec-train">ฝึกทหาร</h3>
+      <button type="button" class="g-btn full-btn" id="btn-do-train"${S.home.vet > 1.5 ? ' disabled' : disOrder}>${oneOrderLabel('ฝึกหนึ่งฤดู')}</button>
+
+      ${
+        S.year === 1351 && !S.local.campGone && !S.local.raided && S.q < 3
+          ? `<h3 id="sec-camp">รังโจรบนเขา</h3>
+             <div class="two-col-btns">
+               <button type="button" class="g-btn paper" id="btn-do-scout"${S.local.campSeen ? ' disabled' : disOrder}>${oneOrderLabel(S.local.campSeen ? 'สืบแล้ว' : 'ส่งคนไปสืบ')}</button>
+               <button type="button" class="g-btn danger" id="btn-do-camp"${S.home.men < E.C.minFightMen ? ' disabled' : disOrder}>${oneOrderLabel('ยกไปบุกรัง')}</button>
+             </div>`
+          : ''
+      }
+
+      ${renderOfficersSection(app)}
+      ${extraArmyHtml}
+    `;
+  } else if (sub === 'diplo') {
+    bodyHtml = `
+      <ul class="kv">
+        <li>กำลังพลรวม <b>${N(S.home.men)} คน</b></li>
+        <li>เฝ้าฐาน / เฝ้าหมู่บ้าน <b data-live="army-split">${N(E.homeMen(S))} / ${N(E.totalVillageGuards(S))} คน</b></li>
+      </ul>
+      ${renderVillagesSection(app)}
+    `;
+  } else {
+    const mapTier = diploUnlocked ? 2 : 1;
+    const mapOwn = diploUnlocked ? E.villageMapOwners(S) : {};
+    const mapSvg = globalThis.War.Map.svg(mapTier, E.SEASON_KEYS[S.q], { own: mapOwn })
+      .replace(/width="390" height="560"/, '')
+      .replace(/viewBox="[^"]*"/, mapTier === 2 ? 'viewBox="0 90 390 430"' : 'viewBox="0 30 390 340"');
+    bodyHtml = `
+      <div class="map-box" id="sec-map" data-map-tier="${mapTier}" data-selected="${app.selectedVillage || ''}">${mapSvg}</div>
+      ${
+        diploUnlocked
+          ? `<p class="map-hint">แตะจุดหมู่บ้านบนแผนที่หรือเลือกด้านล่างเพื่อเปิดจัดการในแท็บ <b>การทูต</b> (สีเขียวขอบทอง = เข้าร่วมแล้ว)</p>
+             <div class="seg" aria-label="เปิดดูหมู่บ้านในหน้าการทูต">
+               ${S.local.villages
+                 .map(v => {
+                   const mark = v.in ? (v.guard < 1 ? ' !' : ' ✓') : '';
+                   return `<button type="button" data-vill-select="${v.id}" aria-pressed="${app.selectedVillage === v.id}">${E.villageName(v.id)}${mark}</button>`;
+                 })
+                 .join('')}
+             </div>`
+          : '<p class="map-hint">แผนที่รอบหมู่บ้านและเส้นทางขึ้นเขารังโจร</p>'
+      }
+    `;
+  }
 
   return `
-    <h2>แผนที่และทัพ</h2>
-    <div class="map-box" id="sec-map" data-map-tier="${mapTier}" data-selected="${app.selectedVillage || ''}">${mapSvg}</div>
-    ${
-      S.year >= 1352
-        ? '<p class="map-hint">แตะจุดหมู่บ้านบนแผนที่หรือเลือกจากรายการด้านล่าง (สีเขียวขอบทอง = เข้าร่วมแล้ว)</p>'
-        : ''
-    }
-    <ul class="kv">
-      <li>ทหารทั้งหมด <b>${N(S.home.men)} คน</b></li>
-      <li>เฝ้าฐาน / เฝ้าหมู่บ้าน <b data-live="army-split">${N(E.homeMen(S))} / ${N(E.totalVillageGuards(S))} คน</b></li>
-      <li>อาวุธครบมือ <b>${N(S.home.arms)} ชุด (${weaponLabel})</b></li>
-      <li>การฝึก <b>${vetLabel}</b></li>
-      ${
-        S.year === 1351
-          ? `<li>โจรที่รู้ <b>${S.local.raided || y1Foes < 12 ? 'ไม่มี' : known ? `${N(y1Foes)} คน` : 'ไม่รู้จำนวนแน่'}</b></li>`
-          : `<li>ค่าจ้างทหารฤดูนี้ <b>${N(E.armyWage(S))} ตำลึง</b></li>`
-      }
-    </ul>
-
-    <h3 id="sec-rec">เรียกอาสาเพิ่ม</h3>
-    ${sliderHtml('sl-rec', maxRec, app.draft.rec, 'จำนวนอาสา', 'rec')}
-    <p>ดึงชาวบ้านออกจากแรงงานทำนามาเป็นทหาร · ทหารกินข้าวจาก <b>ยุ้งหลวง</b> เดือนละ 0.375 สือ/คน (มากกว่าชาวบ้านครึ่งเท่า)</p>
-    <button type="button" class="g-btn full-btn" id="btn-do-rec"${maxRec < 1 ? ' disabled' : disOrder}>${oneOrderLabel('เรียกอาสา')}</button>
-
-    <details class="help-box" style="margin-top:8px">
-      <summary>คู่มือย่อ: อาวุธ การฝึก และค่าเลี้ยงทัพ</summary>
-      <ul>
-        <li><b>อาวุธ:</b> สร้าง <b>เตาตีเหล็ก</b> แล้วจัดคนกอง <b>ช่าง</b> (ใช้เหล็ก 3 ชั่ง/ชุด) เมื่ออาวุธครบอย่างน้อย 60% ของทหาร กองหน้าจะเลื่อนขั้นจากคราดเป็นหอกไผ่ (และเป็นพลหอกเมื่อมี <b>โรงทหาร</b>)</li>
-        <li><b>เสบียงและค่าจ้าง:</b> ทหารกินข้าวยุ้งหลวงทุกเดือน หากยุ้งหลวงหมดทหารจะวางหอกกลับทำนา · ตั้งแต่ปี 2 ทหารที่เกิน 60 คนมีค่าจ้างฤดูละ 0.25 ตำลึง/คน</li>
-      </ul>
-    </details>
-
-    ${
-      S.year >= 1352
-        ? `<h3 id="sec-hire">จ้างทหารแตกทัพ (คนละ ${E.FORT.hire} ตำลึง พร้อมอาวุธ)</h3>
-           ${sliderHtml('sl-hire', maxHire, Math.min(app.draft.hire, maxHire), 'จำนวนจ้าง', 'hire')}
-           <button type="button" class="g-btn full-btn" id="btn-do-hire"${maxHire < E.FORT.hireMin ? ' disabled' : disOrder}>${oneOrderLabel('จ้างทหารแตกทัพ')}</button>`
-        : ''
-    }
-
-    <h3 id="sec-train">ฝึกทหาร</h3>
-    <button type="button" class="g-btn full-btn" id="btn-do-train"${S.home.vet > 1.5 ? ' disabled' : disOrder}>${oneOrderLabel('ฝึกหนึ่งฤดู')}</button>
-
-    ${
-      S.year === 1351 && !S.local.campGone && !S.local.raided && S.q < 3
-        ? `<h3 id="sec-camp">รังโจรบนเขา</h3>
-           <div class="two-col-btns">
-             <button type="button" class="g-btn paper" id="btn-do-scout"${S.local.campSeen ? ' disabled' : disOrder}>${oneOrderLabel(S.local.campSeen ? 'สืบแล้ว' : 'ส่งคนไปสืบ')}</button>
-             <button type="button" class="g-btn danger" id="btn-do-camp"${S.home.men < E.C.minFightMen ? ' disabled' : disOrder}>${oneOrderLabel('ยกไปบุกรัง')}</button>
-           </div>`
-        : ''
-    }
-
-    ${renderVillagesSection(app)}
-    ${renderOfficersSection(app)}
-    ${extraArmyHtml}
+    <h2>ทัพ</h2>
+    ${subtabsHtml}
+    ${bodyHtml}
   `;
 }
 
@@ -774,12 +863,11 @@ export function attachPanels(app) {
     setLive('cal', renderCalendarHtml(S));
     const idl = E.idle(S);
     setLive('idle', idl ? `ว่าง ${N(idl)} คน` : 'จัดครบทุกคน');
-    const farmPhase = ['หว่านนา (เกี่ยวเดือน 8)', 'ดูแลนา (เกี่ยวเดือน 8)', 'เกี่ยวข้าวเดือน 8!'][S.q];
     setLive(
       'job-farm',
       S.q === 3
         ? 'หน้าหนาวไม่มีงานนา (ย้ายแรงงานไปป่าไม้/ก่อสร้าง/ช่างได้)'
-        : `${farmPhase} · ต้องใช้ ${N(E.need(S))} คน · คาดได้ข้าว ${N(E.crop(S))} สือ`,
+        : `เก็บเกี่ยวฤดูนี้ได้ข้าว ${N(E.crop(S))} สือ · เต็มนาใช้ ${N(E.need(S))} คน`,
     );
     setLive('job-forest', `ได้ไม้ ${N(S.home.jobs.forest * E.C.log)} ท่อน`);
     const out = E.output(S);
@@ -810,8 +898,11 @@ export function attachPanels(app) {
 
   function selectVillageAndScroll(a, vid) {
     a.selectedVillage = vid;
+    if (a.S?.year >= 1352 && a.subtab) {
+      a.subtab.army = 'diplo';
+    }
     a.playSfx('click');
-    a.render(true);
+    a.render(false);
     const card = document.getElementById(`vill-${vid}`);
     if (card) {
       card.scrollIntoView({ block: 'nearest' });
@@ -835,6 +926,19 @@ export function attachPanels(app) {
       t.value = String(S.home.jobs[k]);
       const outEl = document.getElementById(`out-j-${k}`);
       if (outEl) outEl.textContent = String(S.home.jobs[k]);
+      if (k === 'haul') {
+        const amtEl = document.getElementById('sl-amt');
+        if (amtEl) {
+          const [dk, ds] = a.draft.deal;
+          const mx = E.tradeMax(S, dk, Boolean(ds));
+          amtEl.max = String(mx);
+          amtEl.disabled = mx < 1;
+          a.draft.amt = Math.min(a.draft.amt ?? 0, mx);
+          amtEl.value = String(a.draft.amt);
+          const tradeBtn = document.getElementById('btn-do-trade');
+          if (tradeBtn) tradeBtn.disabled = mx < 1 || S.home.orders < 1;
+        }
+      }
       a.updateLive();
       return true;
     }
@@ -916,6 +1020,16 @@ export function attachPanels(app) {
     }
 
     if (!btn) return false;
+
+    if (btn.dataset.subtab) {
+      const [group, id] = btn.dataset.subtab.split(',');
+      if (group === 'army' && id === 'diplo' && S.year < 1352) return true;
+      a.subtab ||= { eco: 'jobs', army: 'forces' };
+      a.subtab[group] = id;
+      a.playSfx('click');
+      a.render(false);
+      return true;
+    }
 
     if (btn.dataset.goFix) {
       const [tabId, secId] = btn.dataset.goFix.split(',');

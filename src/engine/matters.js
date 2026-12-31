@@ -39,13 +39,12 @@ export function matters(S) {
 
   // ข้าวชาวบ้านจะหมด
   if (gap) {
-    const h = (8 - firstMonth(S) + 12) % 12 || 12;
-    const early = cal.out.findIndex(x => x.short > 0.02) < h;
+    const early = cal.out.findIndex(x => x.short > 0.02) < 3;
     add(
       'gap',
       early ? 1 : 0,
       { month: gap, lack: N(Math.max(cal.short, 1)), store: N(S.home.store) },
-      S.q === 2 ? ['tax', 'relief', 'trade'] : ['relief', 'trade'],
+      ['tax', 'relief', 'trade'],
     );
   }
 
@@ -101,7 +100,7 @@ export function matters(S) {
   // ---------- เรื่องเฉพาะปี 1 (หมู่บ้าน) ----------
   if (S.year === 1351) {
     if (S.q < 2 && !S.home.built.canal && !queued('canal')) {
-      add('canal', 0, { lost: N((S.home.sown || S.home.land) * (1 - C.dry)) }, ['b:canal']);
+      add('canal', 0, { lost: N(((S.home.land * (1 - C.seed)) / 3) * (1 - C.dry)) }, ['b:canal']);
     }
     if (foeCount(S) >= 12 && S.q < 3 && !S.local.raided) {
       const known = Boolean(S.local.campSeen || S.home.built.tower);
@@ -155,7 +154,7 @@ export function matters(S) {
 
   // ภาษีหนักคนจะหนี
   if (S.q <= 2 && FORT.taxFlee[S.home.tax] > 0) {
-    add('tax-flee', S.q === 2 ? 1 : 0, { n: N(S.home.civ * FORT.taxFlee[S.home.tax]) }, ['tax']);
+    add('tax-flee', 1, { n: N((S.home.civ * FORT.taxFlee[S.home.tax]) / 3) }, ['tax']);
   }
 
   // คนที่ไล่ไปขึ้นเขาเป็นโจร

@@ -225,104 +225,79 @@ function advanceLegacyStyleYear1(S) {
   }
 }
 
-test('Task 2: Year 1 economy runs in Node with window undefined and matches rules.js 100%', () => {
+test('Task 2: Year 1 per-season harvest (Spring/Summer/Autumn, Winter=0) runs in Node with exact forecast parity', () => {
   assert.equal(typeof globalThis.window, 'undefined');
 
-  // Test multiple seeds covering both dry and wet Year 1, and both with/without canal
   for (const seed of [1, 2, 3, 7, 15]) {
     for (const buildCanal of [true, false]) {
-      const L = LegacyRules.start(seed);
       const S = createInitialState(seed);
-
-      assert.equal(S.home.dry, L.dry);
-      assert.equal(S.local.camp, L.camp);
+      let annualHarvest = 0;
 
       for (let q = 0; q < 4; q++) {
-        // Apply identical actions to both LegacyRules and our engine
         if (q === 0) {
-          assert.equal(build(S, 'tower'), LegacyRules.build(L, 'tower'));
-          if (buildCanal) {
-            assert.equal(build(S, 'canal'), LegacyRules.build(L, 'canal'));
-          } else {
-            assert.equal(build(S, 'smith'), LegacyRules.build(L, 'smith'));
-          }
-          assert.equal(train(S), LegacyRules.train(L));
-          setJob(S, 'farm', 220); LegacyRules.setJob(L, 'farm', 220);
-          setJob(S, 'forest', 20); LegacyRules.setJob(L, 'forest', 20);
-          setJob(S, 'build', 25); LegacyRules.setJob(L, 'build', 25);
+          assert.equal(build(S, 'tower'), '');
+          assert.equal(build(S, buildCanal ? 'canal' : 'smith'), '');
+          assert.equal(train(S), '');
+          setJob(S, 'farm', 220);
+          setJob(S, 'forest', 20);
+          setJob(S, 'build', 25);
         } else if (q === 1) {
-          assert.equal(admit(S, 150, false), LegacyRules.admit(L, 150, false));
-          assert.equal(relief(S, 180), LegacyRules.relief(L, 180));
-          assert.equal(build(S, 'granary'), LegacyRules.build(L, 'granary'));
-          setJob(S, 'farm', need(S)); LegacyRules.setJob(L, 'farm', LegacyRules.need(L));
-          setJob(S, 'forest', 40); LegacyRules.setJob(L, 'forest', 40);
-          setJob(S, 'build', 50); LegacyRules.setJob(L, 'build', 50);
+          assert.equal(admit(S, 150, false), '');
+          assert.equal(build(S, 'granary'), '');
+          setJob(S, 'farm', need(S));
+          setJob(S, 'forest', 40);
+          setJob(S, 'build', 50);
         } else if (q === 2) {
-          setTax(S, 2); L.tax = 2;
-          assert.equal(build(S, 'fence'), LegacyRules.build(L, 'fence'));
-          assert.equal(recruit(S, 20), LegacyRules.recruit(L, 20));
-          assert.equal(train(S), LegacyRules.train(L));
-          setJob(S, 'build', 30); LegacyRules.setJob(L, 'build', 30);
-          setJob(S, 'forest', 10); LegacyRules.setJob(L, 'forest', 10);
+          setTax(S, 2);
+          assert.equal(build(S, 'fence'), '');
+          assert.equal(recruit(S, 20), '');
+          assert.equal(train(S), '');
+          setJob(S, 'farm', need(S));
+          setJob(S, 'build', 30);
+          setJob(S, 'forest', 10);
         } else if (q === 3) {
-          assert.equal(build(S, 'huts'), LegacyRules.build(L, 'huts'));
-          assert.equal(ask(S), LegacyRules.ask(L));
-          assert.equal(build(S, 'clear'), LegacyRules.build(L, 'clear'));
-          setJob(S, 'build', 60); LegacyRules.setJob(L, 'build', 60);
-          setJob(S, 'forest', 60); LegacyRules.setJob(L, 'forest', 60);
-          setJob(S, 'craft', 80); LegacyRules.setJob(L, 'craft', 80);
+          assert.equal(need(S), 0, 'Winter must allow zero farming');
+          assert.equal(build(S, 'huts'), '');
+          assert.equal(ask(S), '');
+          assert.equal(build(S, 'clear'), '');
+          setJob(S, 'build', 60);
+          setJob(S, 'forest', 60);
+          setJob(S, 'craft', 80);
         }
 
-        // Check forecast BEFORE resolving season
         const f = forecast(S);
         const beforeStore = S.home.store;
         const beforeHouse = S.home.house;
         const beforeSilver = S.home.silver;
         const beforeWood = S.home.wood;
         const beforeIron = S.home.iron;
+        const isUnprotectedSummerDrought = q === 1 && S.home.dry && !S.home.built.canal;
 
         const repNew = resolveSeasonEconomy(S);
-        const repOld = LegacyRules.endSeason(L);
+        annualHarvest += repNew.harvest;
 
-        // forecast() must match actual post-economy deltas 100%
-        assert.equal(Math.round(S.home.store - beforeStore), f.store, `seed=${seed} q=${q} store forecast`);
-        assert.equal(Math.round(S.home.house - beforeHouse), f.house, `seed=${seed} q=${q} house forecast`);
+        if (q < 3) {
+          assert.ok(repNew.harvest > 0, `seed=${seed} q=${q} must harvest rice`);
+        } else {
+          assert.equal(repNew.harvest, 0, `seed=${seed} q=3 winter must have 0 harvest`);
+        }
+
+        // forecast() must match actual post-economy deltas 100% (except hidden Summer drought without canal)
+        if (!isUnprotectedSummerDrought) {
+          assert.equal(Math.round(S.home.store - beforeStore), f.store, `seed=${seed} q=${q} store forecast`);
+          assert.equal(Math.round(S.home.house - beforeHouse), f.house, `seed=${seed} q=${q} house forecast`);
+          assert.equal(Math.round(f.short), repNew.short, `seed=${seed} q=${q} short forecast`);
+        }
         assert.equal(Math.round(S.home.silver - beforeSilver), f.silver, `seed=${seed} q=${q} silver forecast`);
         assert.equal(Math.round(S.home.wood - beforeWood), f.wood, `seed=${seed} q=${q} wood forecast`);
         assert.equal(Math.round(S.home.iron - beforeIron), f.iron, `seed=${seed} q=${q} iron forecast`);
-        assert.equal(Math.round(f.short), repNew.short, `seed=${seed} q=${q} short forecast`);
+        assert.ok(S.home.store >= 0 && S.home.house >= 0 && S.home.wood >= 0 && S.home.silver >= 0);
 
         advanceLegacyStyleYear1(S);
+      }
 
-        // Verify parity with LegacyRules
-        assert.equal(repNew.harvest, repOld.harvest);
-        assert.equal(repNew.tax, repOld.tax);
-        assert.equal(repNew.spoil, repOld.spoil);
-        assert.equal(repNew.short, repOld.short);
-        assert.equal(repNew.fire, repOld.fire || 0);
-        assert.equal(repNew.cold, repOld.cold || 0);
-        assert.equal(repNew.back, repOld.back || 0);
-        assert.equal(repNew.starved, repOld.starved || 0);
-        assert.equal(repNew.fled, repOld.fled || 0);
-
-        assert.equal(S.home.civ, L.civ, `seed=${seed} q=${q} civ`);
-        assert.equal(S.home.hands, L.hands, `seed=${seed} q=${q} hands`);
-        assert.equal(S.home.men, L.men, `seed=${seed} q=${q} men`);
-        assert.ok(Math.abs(S.home.house - L.house) < 1e-9, `seed=${seed} q=${q} house`);
-        assert.ok(Math.abs(S.home.store - L.store) < 1e-9, `seed=${seed} q=${q} store`);
-        assert.equal(S.home.cap, L.cap, `seed=${seed} q=${q} cap`);
-        assert.ok(Math.abs(S.home.silver - L.silver) < 1e-9, `seed=${seed} q=${q} silver`);
-        assert.equal(S.home.wood, L.wood, `seed=${seed} q=${q} wood`);
-        assert.equal(S.home.iron, L.iron, `seed=${seed} q=${q} iron`);
-        assert.equal(S.home.land, L.land, `seed=${seed} q=${q} land`);
-        assert.equal(S.home.sown, L.sown, `seed=${seed} q=${q} sown`);
-        assert.ok(Math.abs(S.home.care - L.care) < 1e-9, `seed=${seed} q=${q} care`);
-        assert.equal(S.home.tents, L.tents, `seed=${seed} q=${q} tents`);
-        assert.ok(Math.abs(S.home.heart - L.heart) < 1e-9, `seed=${seed} q=${q} heart`);
-        assert.ok(Math.abs(S.factions.yuan.affinity - L.court) < 1e-9, `seed=${seed} q=${q} court`);
-        assert.ok(Math.abs(S.home.fame - L.fame) < 1e-9, `seed=${seed} q=${q} fame`);
-        assert.equal(S.stats.dead, L.dead, `seed=${seed} q=${q} dead`);
-        assert.equal(S.stats.fled, L.fled, `seed=${seed} q=${q} fled`);
+      if (!S.home.dry || buildCanal) {
+        assert.equal(annualHarvest, Math.round(3300 * (1 - C.seed)), `seed=${seed} 3-season sum matches annual capacity`);
       }
     }
   }
@@ -361,7 +336,7 @@ test('Task 2: forecast() matches endSeason() even when store < quota or grain sp
   assert.equal(Math.round(S2.home.store - b2), f2.store);
 });
 
-test('Task 2: canal coverage formula, build/cancel, trade modifiers, and scout/askList', () => {
+test('Task 2: canal coverage formula, build/cancel, trade modifiers & wood/iron selling, and scout/askList', () => {
   const S = createInitialState(4);
   assert.equal(canalCoverage(S), 0);
   assert.equal(uncoveredLand(S), 3300);
@@ -379,22 +354,23 @@ test('Task 2: canal coverage formula, build/cancel, trade modifiers, and scout/a
   // Year 2 buildings blocked in Year 1
   assert.notEqual(canBuild(S, 'earthwall'), '');
 
-  // Partial canal coverage when sown > 4200
+  // Partial canal coverage during Summer drought when worked land > 4200
   S.q = 1;
   S.home.dry = true;
   S.home.built.canal = 1;
   S.home.land = 6000;
-  S.home.sown = 6000;
-  S.home.jobs.farm = 300;
+  S.home.hands = 500;
+  S.home.jobs.farm = 400; // 400 * 15 = 6000 mu worked
   assert.equal(canalCoverage(S), 4200);
   assert.equal(uncoveredLand(S), 1800);
   const rep = resolveSeasonEconomy(S);
   const expectedCare = 1 - 0.2 * (1800 / 6000);
+  const seasonalFactor = (1 - C.seed) / 3;
   assert.ok(Math.abs(S.home.care - expectedCare) < 1e-9);
-  assert.equal(rep.drought, Math.round(1800 * 0.2));
-  assert.equal(rep.saved, Math.round(4200 * 0.2));
+  assert.equal(rep.drought, Math.round(1800 * seasonalFactor * 0.2));
+  assert.equal(rep.saved, Math.round(4200 * seasonalFactor * 0.2));
 
-  // Trade modifiers (red-turban rice x1.3, saltShortage +10%)
+  // Trade modifiers (red-turban rice x1.3, saltShortage +10%) + selling wood & iron
   const T = createInitialState(9);
   T.q = 1; // t = 1
   assert.equal(price(T, 'rice', false), 1);
@@ -405,12 +381,30 @@ test('Task 2: canal coverage formula, build/cancel, trade modifiers, and scout/a
   T.world.modifiers.saltShortage = true;
   assert.ok(Math.abs(price(T, 'rice', false) - 1.43) < 1e-9);
   assert.ok(Math.abs(price(T, 'wood', false) - 0.02 * 1.1) < 1e-9);
+  assert.ok(Math.abs(price(T, 'wood', true) - 0.02 * 0.85) < 1e-9);
+  assert.ok(Math.abs(price(T, 'iron', true) - 0.1 * 0.85) < 1e-9);
 
   setJob(T, 'farm', 0);
   setJob(T, 'haul', 25);
   assert.ok(tradeMax(T, 'rice', false) > 0);
   assert.equal(trade(T, 'rice', 20, false), '');
   assert.equal(T.home.store, 360);
+
+  const silverBeforeWood = T.home.silver;
+  const woodBeforeSell = T.home.wood;
+  assert.ok(tradeMax(T, 'wood', true) >= 200);
+  assert.equal(trade(T, 'wood', 200, true), '');
+  assert.equal(T.home.wood, woodBeforeSell - 200);
+  assert.ok(Math.abs(T.home.silver - (silverBeforeWood + 200 * 0.02 * 0.85)) < 1e-9);
+
+  const silverBeforeIron = T.home.silver;
+  const ironBeforeSell = T.home.iron;
+  assert.ok(tradeMax(T, 'iron', true) >= 50);
+  assert.equal(trade(T, 'iron', 50, true), '');
+  assert.equal(T.home.iron, ironBeforeSell - 50);
+  assert.ok(Math.abs(T.home.silver - (silverBeforeIron + 50 * 0.1 * 0.85)) < 1e-9);
+
+  T.home.orders = 2;
   assert.equal(scout(T), '');
   assert.equal(T.local.campSeen, true);
   assert.equal(askList(T).length, 4);

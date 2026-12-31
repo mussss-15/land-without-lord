@@ -21,6 +21,10 @@ export function createApp(rootEl, bundle) {
     S: null,
     screen: 'title', // 'title' | 'intro' | 'game'
     tab: 'eco',
+    subtab: {
+      eco: 'jobs', // 'jobs' | 'rice' | 'market'
+      army: 'forces', // 'forces' | 'diplo' | 'map'
+    },
     mobilePanelOpen: false,
     matterId: null,
     selectedVillageId: 'mkt',
@@ -322,7 +326,7 @@ export function createApp(rootEl, bundle) {
         <div class="g-scroll overlay-inner" style="position:relative;z-index:2;max-width:460px;margin:auto 0 8px">
           <h2><span data-player-name></span> · ใบไม้ผลิ ค.ศ. 1351</h2>
           <p>คุณเป็นนายด่านตกอับ ดูแลคน 620 คน ข้าวชาวบ้านไม่พอถึงวันเกี่ยว และบนเขามีโจรคอยปล้น</p>
-          <p><b>ระบบข้าวพื้นฐาน:</b> ข้าวเก็บเกี่ยวได้ปีละครั้งตอน <b>เดือน 8 (ฤดูใบไม้ร่วง)</b> แบ่งเป็น <b>ข้าวชาวบ้าน</b> (เลี้ยงราษฎร) กับ <b>ข้าวยุ้งหลวง</b> (เลี้ยงทหารและส่งส่วย) หากยุ้งหลวงใกล้หมดก่อนเดือน 8 ให้จัดคน <b>หาบขน</b> แล้วไปซื้อข้าวที่ตลาดอำเภอ</p>
+          <p><b>ระบบข้าวพื้นฐาน:</b> ข้าวเก็บเกี่ยวเข้าคลังทุกฤดู (<b>ใบไม้ผลิ / ร้อน / ใบไม้ร่วง</b>) แบ่งเป็น <b>ข้าวชาวบ้าน</b> (เลี้ยงราษฎร) กับ <b>ข้าวยุ้งหลวง</b> (เลี้ยงทหารและส่งส่วย) ส่วน <b>ฤดูหนาว</b> ทำนาไม่ได้ ต้องตุนข้าวและฟืนไว้ให้พอ · หากของขาดหรือมีไม้/เหล็กเหลือ สามารถจัดคน <b>หาบขน</b> ไปซื้อขายที่ตลาดได้</p>
           <p>เกมบันทึกอัตโนมัติทุกการกระทำ ปิดหน้าต่างแล้วเปิดกลับมาเล่นต่อได้ทันที</p>
           <button type="button" class="g-btn full-btn" id="btn-enter-city">เข้าหมู่บ้าน</button>
         </div>
@@ -387,7 +391,7 @@ export function createApp(rootEl, bundle) {
     applyPlayerNameText(rootEl, S);
     updateLive();
     startFlagLoop(rootEl);
-    const mapOpen = app.tab === 'army' && (app.mobilePanelOpen || isDesktop());
+    const mapOpen = app.tab === 'army' && app.subtab.army === 'map' && (app.mobilePanelOpen || isDesktop());
     syncSeasonMusic(S, { mapOpen });
 
     if (prevScroll) {
@@ -428,6 +432,7 @@ export function createApp(rootEl, bundle) {
     E.startSeason(S, { eventsData: bundle.events });
     app.S = S;
     app.tab = 'eco';
+    app.subtab = { eco: 'jobs', army: 'forces' };
     app.mobilePanelOpen = false;
     app.screen = 'intro';
     setSessionActive(true);
@@ -446,6 +451,7 @@ export function createApp(rootEl, bundle) {
     if (!silent) playSfx('page');
     app.S = res.state;
     app.tab = 'eco';
+    app.subtab = { eco: 'jobs', army: 'forces' };
     app.mobilePanelOpen = false;
     app.screen = 'game';
     setSessionActive(true);
@@ -482,6 +488,15 @@ export function createApp(rootEl, bundle) {
 
   function openTab(tabId, anchorId = '') {
     app.tab = tabId;
+    if (tabId === 'eco' && anchorId) {
+      if (anchorId === 'jobs') app.subtab.eco = 'jobs';
+      else if (anchorId === 'tax' || anchorId === 'relief' || anchorId === 'cal') app.subtab.eco = 'rice';
+      else if (anchorId === 'trade') app.subtab.eco = 'market';
+    } else if (tabId === 'army' && anchorId) {
+      if (anchorId === 'villages') app.subtab.army = app.S?.year >= 1352 ? 'diplo' : 'forces';
+      else if (anchorId === 'map') app.subtab.army = 'map';
+      else app.subtab.army = 'forces';
+    }
     app.mobilePanelOpen = true;
     render();
     if (anchorId) {

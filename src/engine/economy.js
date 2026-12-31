@@ -21,9 +21,7 @@ export function firstMonth(S) {
 
 export function need(S) {
   if (S.q === 3) return 0;
-  if (S.q === 0) return Math.ceil(S.home.land / C.mu);
-  if (S.q === 1) return Math.ceil(S.home.sown / C.tend);
-  return Math.ceil(S.home.sown / C.mu);
+  return Math.ceil(S.home.land / C.mu);
 }
 
 export function idle(S) {
@@ -52,7 +50,7 @@ export function canalCoverage(S) {
 }
 
 export function uncoveredLand(S) {
-  const area = S.home.sown || S.home.land;
+  const area = S.home.land;
   return Math.max(0, area - canalCoverage(S));
 }
 
@@ -60,36 +58,36 @@ export function care1(f, sown) {
   return 0.6 + 0.4 * Math.min(1, (f * C.tend) / Math.max(1, sown));
 }
 
+// เก็บเกี่ยวข้าวได้ทุกฤดูเพาะปลูก (ใบไม้ผลิ / ร้อน / ใบไม้ร่วง ฤดูละ 1/3 ของผลผลิตรายปี) ส่วนฤดูหนาวทำนาไม่ได้ (= 0)
 export function crop(S, rain = 1) {
-  const f = S.home.jobs.farm;
-  const sown = S.q === 0 ? Math.min(S.home.land, f * C.mu) : S.home.sown;
-  const care = S.q === 0 ? 1 : S.q === 1 ? care1(f, sown) : S.home.care;
-  const reap = S.q === 2 ? Math.min(1, (f * C.mu) / Math.max(1, sown)) : 1;
-  return R(sown * care * reap * rain * (1 - C.seed));
+  if (S.q === 3) return 0;
+  const f = S.home.jobs.farm || 0;
+  const worked = Math.min(S.home.land, f * C.mu);
+  return R(worked * ((1 - C.seed) / 3) * rain);
 }
 
-// เดินข้าวทีละเดือน from ถึง to (เดือน 1-12, เกิน 12 คือปีหน้า) เกี่ยวข้าวเข้าต้นเดือน 8
+// เดินข้าวทีละเดือน from ถึง to (เดือน 1-12, เกิน 12 คือปีหน้า) ข้าวเข้าต้นฤดูเพาะปลูก (เดือน 1, 4, 7) และไม่มีเก็บเกี่ยวในฤดูหนาว (10-12)
 export function months(S, from, to, harvest, o = {}) {
   let house = S.home.house;
   let store = S.home.store;
+  const cap = o.cap ?? S.home.cap;
   const civ = S.home.civ + (o.civ || 0);
   const men = S.home.men + (o.men || 0);
   const out = [];
   const x = { short: 0, tax: 0, share: 0, spoil: 0 };
 
   for (let m = from; m <= to; m++) {
-    if ((m - 1) % 12 + 1 === 8) {
+    const calM = ((m - 1) % 12) + 1;
+    if (harvest > 0 && (calM === 1 || calM === 4 || calM === 7)) {
       const t = R(harvest * C.taxes[S.home.tax]);
-      x.tax = t;
-      x.share = harvest - t;
+      x.tax += t;
+      x.share += harvest - t;
       house += harvest - t;
       store += t;
-      if (store > S.home.cap) {
-        x.spoil = R((store - S.home.cap) * C.spoil);
-        store -= x.spoil;
-      }
-      if (o.quota) {
-        store = Math.max(0, store - o.quota);
+      if (store > cap) {
+        const sp = R((store - cap) * C.spoil);
+        x.spoil += sp;
+        store -= sp;
       }
     }
     const want = civ * C.eat;
@@ -99,6 +97,9 @@ export function months(S, from, to, harvest, o = {}) {
     house -= got;
     store -= fed;
     x.short += want - got;
+    if (o.quota && calM === 9) {
+      store = Math.max(0, store - o.quota);
+    }
     out.push({
       m,
       house,
@@ -110,10 +111,10 @@ export function months(S, from, to, harvest, o = {}) {
   return { out, house, store, ...x };
 }
 
-// ปฏิทินข้าว 12 เดือนข้างหน้า
+// ปฏิทินข้าว 12 เดือนข้างหน้า (หน้าหนาวใช้ประมาณการผลผลิตต่อฤดูของปีถัดไปสำหรับเดือน 1, 4, 7)
 export function calendar(S, o = {}) {
   const a = firstMonth(S);
-  const harvest = S.q === 3 ? R(S.home.land * (1 - C.seed)) : crop(S);
+  const harvest = S.q === 3 ? R((S.home.land * (1 - C.seed)) / 3) : crop(S);
   const plannedQuota =
     S.q < 3 && !S.local.sentQuota
       ? S.local.send + (S.year >= 1352 && !S.local.sentR ? S.local.sendR : 0)
@@ -151,8 +152,17 @@ export function armyWage(S) {
 // ตัวเลข +/- บนแถบบน: คำนวณตรงกับลำดับจริงใน resolveSeasonEconomy()
 export function forecast(S) {
   const a = firstMonth(S);
-  const h = S.q === 2 ? crop(S) : 0;
-  const z = months(S, a, a + 2, h);
+  const h = S.q < 3 ? crop(S) : 0;
+  let b = S.home.jobs.build || 0;
+  let capAfterBuild = S.home.cap;
+  for (const x of S.home.queue) {
+    const d = Math.min(b, x.need - x.did);
+    b -= d;
+    if (x.did + d >= x.need && BUILDINGS[x.k]?.cap) {
+      capAfterBuild += BUILDINGS[x.k].cap;
+    }
+  }
+  const z = months(S, a, a + 2, h, { cap: capAfterBuild });
   let storeAfter = z.store;
   if (S.q === 2) {
     const sentQuota = R(Math.min(S.local.send, storeAfter));
@@ -540,29 +550,31 @@ export function resolveSeasonEconomy(S) {
     return false;
   });
 
-  // ข้อ 9: งานนาและภัยแล้ง (ใช้สูตรพื้นที่ครอบคลุมคลองตั้งแต่ฤดู 1 ตามข้อตกลงที่ 3)
-  if (S.q === 0) {
-    S.home.sown = Math.min(S.home.land, jobs.farm * C.mu);
-  }
-  if (S.q === 1) {
-    S.home.care = care1(jobs.farm, S.home.sown);
-    if (S.home.dry) {
+  // ข้อ 9: งานนาและภัยแล้ง (เก็บเกี่ยวทุกฤดู ใบไม้ผลิ/ร้อน/ใบไม้ร่วง ฤดูละ 1/3 ของปี หน้าหนาวทำนาไม่ได้)
+  let rain = 1;
+  if (S.q < 3) {
+    const worked = Math.min(S.home.land, jobs.farm * C.mu);
+    S.home.sown = worked;
+    S.home.care = 1;
+    if (S.q === 1 && S.home.dry && worked > 0) {
       const cov = canalCoverage(S);
-      const uncovered = Math.max(0, S.home.sown - cov);
-      const covered = Math.min(S.home.sown, cov);
+      const uncovered = Math.max(0, worked - cov);
+      const covered = Math.min(worked, cov);
+      const seasonalFactor = (1 - C.seed) / 3;
       if (uncovered <= 0) {
-        rep.saved = R(S.home.sown * (1 - C.dry));
+        rep.saved = R(worked * seasonalFactor * (1 - C.dry));
         addLog(S, 'dry-safe', { lost: rep.saved });
       } else {
-        const lossRatio = (1 - C.dry) * (uncovered / Math.max(1, S.home.sown));
-        S.home.care *= 1 - lossRatio;
-        rep.drought = R(uncovered * (1 - C.dry));
-        rep.saved = R(covered * (1 - C.dry));
+        const lossRatio = (1 - C.dry) * (uncovered / Math.max(1, worked));
+        rain = 1 - lossRatio;
+        S.home.care = rain;
+        rep.drought = R(uncovered * seasonalFactor * (1 - C.dry));
+        rep.saved = R(covered * seasonalFactor * (1 - C.dry));
         addLog(S, 'dry', { lost: rep.drought });
       }
     }
   }
-  const h = S.q === 2 ? crop(S) : 0;
+  const h = S.q < 3 ? crop(S, rain) : 0;
 
   // ข้อ 10: ปากท้อง 3 เดือน ภาษี ส่วยหยวน เกณฑ์คน อดอยาก ฟืน และฎีกา
   const z = months(S, a, a + 2, h);
@@ -572,11 +584,13 @@ export function resolveSeasonEconomy(S) {
   rep.tax = z.tax;
   rep.spoil = z.spoil;
   rep.short = R(z.short);
-  if (h) addLog(S, 'harvest', { n: h, tax: z.tax });
+  if (h) {
+    addLog(S, 'harvest', { n: h, tax: z.tax });
+    if (S.home.tax >= 3) S.stats.highTaxUsed = true;
+    S.home.heart = cut(S.home.heart + C.taxHeart[S.home.tax] / 3, 0, 100);
+  }
 
   if (S.q === 2) {
-    if (S.home.tax >= 3) S.stats.highTaxUsed = true;
-    S.home.heart = cut(S.home.heart + C.taxHeart[S.home.tax], 0, 100);
     const n = R(Math.min(S.local.send, S.home.store));
     S.home.store -= n;
     S.local.sentQuota = n;
@@ -698,6 +712,17 @@ export function resolvePostFoodEconomy(S, rep) {
     if (d > 0) addLog(S, 'unpaid', { n: d });
   }
 
+  if (S.q < 3 && rep.harvest > 0) {
+    const tf = R((S.home.civ * FORT.taxFlee[S.home.tax]) / 3);
+    if (tf > 0) {
+      S.home.civ = Math.max(0, S.home.civ - tf);
+      S.home.hands = Math.max(0, S.home.hands - R(tf * 0.45));
+      S.stats.fled += tf;
+      rep.taxFled = tf;
+      addLog(S, 'tax-fled', { n: tf });
+    }
+  }
+
   if (S.q === 2) {
     const n = R(Math.min(S.local.sendR, S.home.store));
     S.home.store -= n;
@@ -717,15 +742,6 @@ export function resolvePostFoodEconomy(S, rep) {
       } else {
         addLog(S, 'rebel-short', { n: S.local.rebelDue, set: n });
       }
-    }
-
-    const tf = R(S.home.civ * FORT.taxFlee[S.home.tax]);
-    if (tf > 0) {
-      S.home.civ = Math.max(0, S.home.civ - tf);
-      S.home.hands = Math.max(0, S.home.hands - R(tf * 0.45));
-      S.stats.fled += tf;
-      rep.taxFled = tf;
-      addLog(S, 'tax-fled', { n: tf });
     }
 
     if (S.local.sentQuota > S.local.quotaDue * 0.5 && S.local.sentR > S.local.rebelDue * 0.5) {

@@ -619,6 +619,54 @@ button:focus-visible, input:focus-visible {
   cursor: not-allowed;
 }
 
+.subtabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin: 4px 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid #cdb98d;
+}
+
+.subtabs button {
+  position: relative;
+  min-height: 44px;
+  border: 2px solid var(--ink);
+  background: var(--paper2);
+  color: var(--ink);
+  border-radius: 4px;
+  font-weight: 700;
+  font-size: 14px;
+  padding: 4px 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.subtabs button[aria-selected="true"] {
+  background: var(--red);
+  color: var(--paper);
+  box-shadow: inset 0 -3px 0 var(--gold);
+}
+
+.subtabs .subtab-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gold);
+  border: 1px solid var(--ink);
+  margin-left: 5px;
+  vertical-align: middle;
+}
+
+.seg.market-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
 .two-col-btns {
   display: grid;
   grid-template-columns: 1fr 1fr;

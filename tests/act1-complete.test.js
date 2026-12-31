@@ -300,17 +300,17 @@ test('Task 12: full 12-season Fort playthrough with save/reload across every tur
     }
 
     // Strategy: build toward Fort (tier >= 2) cleanly using only Public APIs (loyal + protect villages)
-    E.setTax(S, 2); // 20%
+    E.setTax(S, S.year >= 1352 && S.home.store < 700 ? 3 : 2);
     if (S.q === 0) E.setDraft(S, S.local.draftDue);
     E.setSendQuota(S, S.local.quotaDue);
     if (S.local.rebelUnlocked && S.q === 2) {
       E.setSendRebel(S, 0);
     }
 
-    // Feed civilians if rice calendar shows shortage before harvest
+    // Feed civilians if rice calendar shows shortage, while preserving Fort 6-month army reserve
     if (S.q === 0 || S.q === 1) {
       const cal = E.calendar(S);
-      const keep = S.home.men * E.C.soldierEat * 3;
+      const keep = S.home.men * E.C.soldierEat * 6;
       const amt = Math.min(cal.short, Math.max(0, S.home.store - keep));
       if (amt >= 20 && S.home.orders > 0) E.relief(S, amt);
     }
@@ -360,7 +360,7 @@ test('Task 12: full 12-season Fort playthrough with save/reload across every tur
           S.home.orders > 0 &&
           !v.in &&
           v.trust < E.FORT.join &&
-          S.home.store > Math.max(500, S.home.men * 3) &&
+          S.home.store > Math.max(680, S.home.men * 3 + (S.q === 2 ? S.local.quotaDue : 0)) &&
           !E.canAidVillage(S, v.id)
         ) {
           E.aidVillage(S, v.id);
