@@ -46,8 +46,8 @@ export function renderTopShell(S, muted) {
           <b>คำสั่ง ${S.home.orders}/${S.home.ordersMax}</b>
           <div class="ord-dots">${dots}</div>
         </div>
-        <button type="button" class="icon-btn" id="btn-mute" aria-label="${muted ? 'เปิดเสียง' : 'ปิดเสียง'}" aria-pressed="${muted}">
-          ${icon(muted ? 'mute' : 'sound', 22)}
+        <button type="button" class="icon-btn" id="btn-settings" aria-label="ตั้งค่าเกม">
+          ${icon('settings', 22)}
         </button>
       </div>
     </div>

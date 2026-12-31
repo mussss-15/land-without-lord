@@ -70,6 +70,7 @@ export function createApp(rootEl, bundle) {
     try {
       const json = E.serializeSave(app.S);
       localStorage.setItem(E.SAVE_KEY, json);
+      app.lastSavedAt = Date.now();
     } catch (err) {
       console.error('Save failed:', err);
     }
@@ -153,12 +154,17 @@ export function createApp(rootEl, bundle) {
           : `<p class="save-warn">ไฟล์เซฟเดิมอ่านไม่ได้ ระบบยังไม่ลบเซฟเดิม สามารถกดเริ่มรอบใหม่ได้</p>`;
     }
 
+    const settingsHtml = app.hooks.renderSettings ? app.hooks.renderSettings(app) : '';
+
     rootEl.innerHTML = `
       <div class="title-screen">
         <div class="title-bg">${sliceSvg(globalThis.UI.screen('title'), 'xMidYMax slice')}</div>
         <div class="title-top">
           <button type="button" class="icon-btn" id="btn-mute" aria-label="${muted ? 'เปิดเสียง' : 'ปิดเสียง'}" aria-pressed="${muted}">
             ${icon(muted ? 'mute' : 'sound', 22)}
+          </button>
+          <button type="button" class="icon-btn" id="btn-settings" aria-label="ตั้งค่าเกม">
+            ${icon('settings', 22)}
           </button>
         </div>
         <div class="title-hero">
@@ -186,6 +192,7 @@ export function createApp(rootEl, bundle) {
             <button type="button" class="g-btn" id="btn-new">เริ่มปี 1351</button>
           </div>
         </div>
+        <div id="settings-host">${settingsHtml}</div>
       </div>
     `;
     const nameInput = rootEl.querySelector('#inp-name');
@@ -221,11 +228,12 @@ export function createApp(rootEl, bundle) {
     save();
 
     const tutorialHtml = app.hooks.renderTutorial ? app.hooks.renderTutorial(app) : '';
+    const settingsHtml = app.hooks.renderSettings ? app.hooks.renderSettings(app) : '';
 
     // หากกำลังอยู่ในหน้าศึกสามแนว (ข้อ 10)
     if (S.activeBattle && app.hooks.renderWar) {
       stopFlagLoop();
-      rootEl.innerHTML = `${app.hooks.renderWar(app)}<div id="tut-host">${tutorialHtml}</div>`;
+      rootEl.innerHTML = `${app.hooks.renderWar(app)}<div id="tut-host">${tutorialHtml}</div><div id="settings-host">${settingsHtml}</div>`;
       app.hooks.mountWar?.(app);
       syncSeasonMusic(S);
       return;
@@ -259,6 +267,7 @@ export function createApp(rootEl, bundle) {
         </aside>
         ${overlayHtml}
         <div id="tut-host">${tutorialHtml}</div>
+        <div id="settings-host">${settingsHtml}</div>
       </div>
     `;
 
@@ -356,6 +365,10 @@ export function createApp(rootEl, bundle) {
   rootEl.addEventListener('click', e => {
     const btn = e.target.closest('button');
     if (btn && btn.disabled) return;
+
+    if (btn?.id === 'btn-settings' || app.settingsOpen) {
+      if (app.hooks.onClick?.(app, e, btn)) return;
+    }
 
     if (btn?.id === 'btn-mute') {
       unlockAudio();

@@ -166,8 +166,13 @@ export function attachWarView(app) {
     return `
       <div class="war-screen" id="war-screen" data-ph="${ab.ph}" data-round="${ab.engine.round}">
         <div class="war-head">
-          <b>${battleTitle(ab)}</b>
-          <span>${fieldName}${queueNote}</span>
+          <div class="war-head-info">
+            <b>${battleTitle(ab)}</b>
+            <span>${fieldName}${queueNote}</span>
+          </div>
+          <button type="button" class="icon-btn" id="btn-settings" aria-label="ตั้งค่าเกม">
+            ${icon('settings', 20)}
+          </button>
         </div>
         <div class="war-cv">
           <canvas id="war-canvas" aria-label="สนามรบสามแนว"></canvas>
