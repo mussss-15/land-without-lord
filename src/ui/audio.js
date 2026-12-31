@@ -1,8 +1,9 @@
-// ระบบเสียงแบบปรับสมดุลและกรองความถี่ (Web Audio API) — แยกนอก game-kit/ โดยไม่แก้ไฟล์เดิม
-// - โหลดเพลงใหม่ 7 แทร็กจาก ./audio/music/ และคงเอฟเฟกต์ + เสียงบรรยากาศเดิมจาก ./game-kit/audio/sfx/
-// - ล็อกบาลานซ์ความดังเริ่มต้นต่อเพลง (ผู้เล่นยังปรับเสียงเพลง/เอฟเฟกต์ในหน้าตั้งค่าได้อิสระ)
-// - ใส่ low-pass filter 6000 Hz ที่ city/winter และ gentle compressor กันเสียงพีคบาดหู
-// - เพลงเมือง/หน้าหนาว/ล็อบบี้ เล่นจบแล้วพักเงียบสุ่ม 20–60 วิ ให้เหลือแต่เสียงบรรยากาศ ก่อน fade in กลับ 3 วิ
+// ระบบเสียงเพลง + เสียงบรรยากาศหลายชั้น (Web Audio API) — แยกนอก game-kit/ โดยไม่แก้ไฟล์เดิม
+// - เพลงใหม่ 7 แทร็กใน ./audio/music/ + บาลานซ์เริ่มต้นต่อเพลง + Low-Pass 6000 Hz (city/winter) + Soft Compressor + พัก 20–60 วิ
+// - เสียงบรรยากาศ 9 ไฟล์ใน ./audio/ambience/ (spring, summer, autumn, winter, water, wind, fire, rain, crowd[เก็บไว้ยังไม่เปิด])
+// - เล่นพร้อมกันไม่เกิน 3 ชั้น, วนลูปแบบซ้อน 2 ตัว crossfade 1.5 วิ, เปลี่ยนฤดู crossfade 3 วิ, โหลดเฉพาะไฟล์ที่ใช้หลังแตะจอครั้งแรก
+
+import { FORT, people, SEASON_KEYS } from '../engine/index.js';
 
 export const AUDIO_STORAGE_KEY = 'lwl-audio-v1';
 
@@ -15,6 +16,29 @@ export const CUSTOM_MUSIC_IDS = Object.freeze([
   'glory',
   'sorrow',
 ]);
+
+export const CUSTOM_AMBIENCE_IDS = Object.freeze([
+  'spring',
+  'summer',
+  'autumn',
+  'winter',
+  'water',
+  'wind',
+  'fire',
+  'rain',
+  'crowd',
+]);
+
+export const AMBIENCE_CONFIG = Object.freeze({
+  baseGain: 0.28,
+  seasonCrossfadeSec: 3.0,
+  loopCrossfadeSec: 1.5,
+  mapWaterRatio: 0.35, // หน้าแผนที่เปิด water คลอที่ 35% ของเสียงฤดู
+  rainSeasonRatio: 0.3, // ฝนตกลดเสียงฤดูเหลือ 30%
+  crowdMaxRatio: 0.4, // สเกล crowd สูงสุดไม่เกิน 40% (พร้อมใช้ในอนาคต)
+  enableCrowd: false, // ปิด crowd ชั่วคราวตามที่ขอ (เก็บไฟล์ crowd.mp3 ไว้ไม่ลบ)
+  maxLayers: 3, // เล่นพร้อมกันไม่เกิน 3 เสียง
+});
 
 // ค่าสมดุลเริ่มต้นของแต่ละเพลง (gain), ความถี่ low-pass (Hz), fade (วินาที), และช่วงพักสุ่มหลังจบเพลง (วินาที)
 export const TRACK_PROFILES = Object.freeze({
@@ -49,8 +73,109 @@ export function resolveMusicUrl(id) {
     : `./game-kit/audio/music/${id}.mp3`;
 }
 
+export function resolveAmbienceUrl(id) {
+  return CUSTOM_AMBIENCE_IDS.includes(id)
+    ? `./audio/ambience/${id}.mp3`
+    : `./game-kit/audio/sfx/${id}.mp3`;
+}
+
 export function resolveSfxUrl(id) {
   return `./game-kit/audio/sfx/${id}.mp3`;
+}
+
+// คำนวณสัดส่วน crowd ตามจำนวนคนในหมู่บ้าน (สูงสุดไม่เกิน 40% — เก็บไว้พร้อมเปิดเมื่อมีแอนิเมชันชาวบ้าน)
+export function crowdRatioForPop(pop) {
+  const ratio = Math.max(0, (Number(pop || 0) - 600) / 1900) * AMBIENCE_CONFIG.crowdMaxRatio;
+  return Math.min(AMBIENCE_CONFIG.crowdMaxRatio, ratio);
+}
+
+// คำนวณชั้นเสียงบรรยากาศที่ควรเปิดในแต่ละจังหวะ (คืนเป็น object { [id]: volume } ไม่เกิน 3 ชั้น)
+export function computeAmbienceMix(S, opts = {}) {
+  const base = AMBIENCE_CONFIG.baseGain;
+  const enableCrowd = opts.enableCrowd ?? AMBIENCE_CONFIG.enableCrowd;
+  const layers = {};
+
+  // หน้าล็อบบี้ / เปิดเกม
+  if (!S) {
+    return { wind: Number((base * 0.65).toFixed(4)) };
+  }
+
+  // หน้าจบองก์ 1
+  if (S.stats?.over || S.done >= FORT.act1Seasons) {
+    const won = !S.stats?.over && Boolean(S.stats?.closeWin);
+    return won
+      ? { spring: Number((base * 0.85).toFixed(4)) }
+      : { wind: Number((base * 0.9).toFixed(4)) };
+  }
+
+  const seasonKey = SEASON_KEYS[S.q] || 'spring';
+  const ab = S.activeBattle;
+  const isRaining = Boolean(opts.rain || ab?.engine?.rain || S.world?.weather === 'rain');
+  const isBurned = Boolean(
+    opts.fire ||
+      (!ab && S.q === 3 && S.local?.lastRaid && !S.local.lastRaid.win) ||
+      (ab && ['village', 'rampart', 'siege1', 'stockade'].includes(ab.field)),
+  );
+  const isWaterField = Boolean(ab && ['river', 'lake', 'marsh'].includes(ab.field));
+
+  // กรณีไฟไหม้หรือเพิ่งโดนปล้น (หรือศึกในหมู่บ้าน/กำแพง): ใช้ fire + wind
+  if (isBurned) {
+    layers.fire = Number((base * 0.95).toFixed(4));
+    layers.wind = Number((base * 0.75).toFixed(4));
+    if (isRaining) {
+      layers.rain = Number((base * 0.9).toFixed(4));
+    } else if (opts.mapOpen && !ab) {
+      layers.water = Number((base * AMBIENCE_CONFIG.mapWaterRatio).toFixed(4));
+    }
+    return capLayers(layers, AMBIENCE_CONFIG.maxLayers);
+  }
+
+  // ศึกนอกเมือง (ป่า/ทุ่ง/แม่น้ำ)
+  if (ab) {
+    if (isRaining) {
+      layers.rain = Number((base * 0.95).toFixed(4));
+      layers[seasonKey] = Number((base * AMBIENCE_CONFIG.rainSeasonRatio).toFixed(4));
+    } else {
+      layers.wind = Number((base * 0.7).toFixed(4));
+      layers[seasonKey] = Number((base * 0.65).toFixed(4));
+    }
+    if (isWaterField) {
+      layers.water = Number((base * 0.6).toFixed(4));
+    }
+    return capLayers(layers, AMBIENCE_CONFIG.maxLayers);
+  }
+
+  // หน้าเมืองปกติ: เสียงประจำฤดูปัจจุบัน (spring / summer / autumn / winter)
+  const seasonVol = isRaining ? base * AMBIENCE_CONFIG.rainSeasonRatio : base;
+  layers[seasonKey] = Number(seasonVol.toFixed(4));
+
+  // ฝนตก: เปิด rain และลดเสียงฤดูเหลือ 30%
+  if (isRaining) {
+    layers.rain = Number(base.toFixed(4));
+  }
+
+  // หน้าแผนที่: เปิด water คลอที่ 35% ของเสียงฤดู
+  if (opts.mapOpen) {
+    layers.water = Number((seasonVol * AMBIENCE_CONFIG.mapWaterRatio).toFixed(4));
+  }
+
+  // crowd: เก็บตรรกะสเกลไม่เกิน 40% ไว้พร้อมใช้ (ปิดอยู่ตาม AMBIENCE_CONFIG.enableCrowd = false)
+  if (enableCrowd) {
+    const cr = crowdRatioForPop(people(S));
+    if (cr > 0.01) {
+      layers.crowd = Number((base * cr).toFixed(4));
+    }
+  }
+
+  return capLayers(layers, AMBIENCE_CONFIG.maxLayers);
+}
+
+// จำกัดชั้นเสียงบรรยากาศพร้อมกันไม่เกิน maxLayers (3 เสียง) โดยเก็บชั้นที่สำคัญ/ดังสุดไว้
+export function capLayers(layers, maxLayers = AMBIENCE_CONFIG.maxLayers) {
+  const entries = Object.entries(layers).filter(([, v]) => Number.isFinite(v) && v > 0.0005);
+  if (entries.length <= maxLayers) return Object.fromEntries(entries);
+  entries.sort((a, b) => b[1] - a[1]);
+  return Object.fromEntries(entries.slice(0, maxLayers));
 }
 
 export function installAudioEngine() {
@@ -73,8 +198,11 @@ export function installAudioEngine() {
 
   let curMusic = null;
   let wantMusic = null;
-  let curAmb = null;
-  let wantAmb = null;
+
+  // แผนที่ชั้นเสียงบรรยากาศที่กำลังเล่นอยู่: { [id]: AmbLayerSession }
+  const activeAmb = new Map();
+  let wantAmbMap = null;
+  let wantAmbFade = AMBIENCE_CONFIG.seasonCrossfadeSec;
 
   const bufCache = {};
   const lastSfxAt = {};
@@ -104,11 +232,9 @@ export function installAudioEngine() {
     const now = ctx.currentTime;
     const mGain = vol.mute ? 0 : Math.pow(Math.max(0, Math.min(1, vol.music)), 1.4);
     const sGain = vol.mute ? 0 : Math.max(0, Math.min(1, vol.sfx));
-    // เสียงบรรยากาศปรับตามแถบเอฟเฟกต์ (หรืออย่างน้อยเบาๆ 0.25 เมื่อไม่ปิดเสียงแต่ลดเอฟเฟกต์)
-    const aGain = vol.mute ? 0 : sGain;
     gMusicMaster.gain.setTargetAtTime(mGain, now, 0.06);
     gSfxMaster.gain.setTargetAtTime(sGain, now, 0.03);
-    gAmbMaster.gain.setTargetAtTime(aGain, now, 0.12);
+    gAmbMaster.gain.setTargetAtTime(sGain, now, 0.12);
   }
 
   function ensureContext() {
@@ -135,10 +261,10 @@ export function installAudioEngine() {
 
     musicFilter.connect(musicComp).connect(gMusicMaster).connect(ctx.destination);
 
-    // Ambience bus: ambGain -> Gentle Low-Pass (9000 Hz) -> Master Ambience Gain -> Destination
+    // Ambience bus: layerMasterGain -> Gentle Low-Pass (10000 Hz) -> Master Ambience Gain -> Destination
     ambFilter = ctx.createBiquadFilter();
     ambFilter.type = 'lowpass';
-    ambFilter.frequency.value = 9000;
+    ambFilter.frequency.value = 10000;
     ambFilter.Q.value = 0.6;
 
     gAmbMaster = ctx.createGain();
@@ -155,6 +281,7 @@ export function installAudioEngine() {
     return true;
   }
 
+  // โหลดเฉพาะไฟล์ที่ถูกเรียกใช้จริงเท่านั้น (lazy load + cache)
   function loadBuffer(url) {
     if (!bufCache[url]) {
       bufCache[url] = fetch(url)
@@ -171,21 +298,22 @@ export function installAudioEngine() {
     return bufCache[url];
   }
 
-  function fadeOutSession(session, sec = 1.0) {
+  function fadeOutMusicSession(session, sec = 1.0) {
     if (!session) return;
     session.off = true;
     clearTimeout(session.tm);
     session.tm = null;
     if (!ctx) return;
     const now = ctx.currentTime;
+    const dur = Math.max(0.15, sec);
     for (const node of session.nodes) {
       try {
         node.g.gain.cancelScheduledValues(now);
         node.g.gain.setValueAtTime(Math.max(0.0001, node.g.gain.value), now);
-        node.g.gain.linearRampToValueAtTime(0.0001, now + Math.max(0.15, sec));
-        node.s.stop(now + Math.max(0.2, sec) + 0.08);
+        node.g.gain.linearRampToValueAtTime(0.0001, now + dur);
+        node.s.stop(now + dur + 0.08);
       } catch {
-        // node may already have stopped
+        // already stopped
       }
     }
     session.nodes = [];
@@ -227,13 +355,13 @@ export function installAudioEngine() {
     };
 
     if (profile.gapMax > 0) {
-      // โหมดพักหายใจ: เล่นจบ 1 รอบ -> เงียบสุ่ม gapMin..gapMax วิ ให้เหลือแต่เสียงบรรยากาศ -> ค่อย fade in ใหม่
+      // พักเงียบสุ่ม 20–60 วิ ให้เหลือแต่เสียงบรรยากาศ แล้วค่อย fade in กลับ 3 วิ
       const gapSec = profile.gapMin + Math.random() * Math.max(0, profile.gapMax - profile.gapMin);
       session.tm = setTimeout(() => {
         playMusicPass(session, buffer, profile);
       }, Math.round((dur + gapSec) * 1000));
     } else {
-      // โหมดรบต่อเนื่อง (battle / boss): ครอสเฟดก่อนจบเล็กน้อยไม่ให้ขาดช่วง
+      // โหมดรบต่อเนื่อง (battle / boss): ครอสเฟดก่อนจบไม่ขาดช่วง
       const nextDelaySec = Math.max(2, dur - Math.min(1.6, fadeOut));
       session.tm = setTimeout(() => {
         playMusicPass(session, buffer, profile);
@@ -241,9 +369,133 @@ export function installAudioEngine() {
     }
   }
 
+  // ---------- วนลูปเสียงบรรยากาศแบบซ้อน 2 ตัว crossfade 1.5 วินาที ----------
+  function stopAmbLayer(layer, fadeSec = AMBIENCE_CONFIG.seasonCrossfadeSec) {
+    if (!layer || layer.off) return;
+    layer.off = true;
+    clearTimeout(layer.tm);
+    layer.tm = null;
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const dur = Math.max(0.2, fadeSec);
+    try {
+      layer.master.gain.cancelScheduledValues(now);
+      layer.master.gain.setValueAtTime(Math.max(0.0001, layer.master.gain.value), now);
+      layer.master.gain.linearRampToValueAtTime(0.0001, now + dur);
+    } catch {
+      // ignore
+    }
+
+    const voices = layer.voices.slice();
+    layer.voices = [];
+    setTimeout(() => {
+      for (const v of voices) {
+        try {
+          v.s.stop();
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        layer.master.disconnect();
+      } catch {
+        // ignore
+      }
+    }, Math.round((dur + 0.15) * 1000));
+  }
+
+  function scheduleAmbVoice(layer, buffer, isFirst = false) {
+    if (layer.off || !ctx) return;
+    if (ctx.state !== 'running') {
+      layer.tm = setTimeout(() => scheduleAmbVoice(layer, buffer, isFirst), 600);
+      return;
+    }
+
+    const dur = Math.max(2, buffer.duration);
+    const xfade = Math.min(AMBIENCE_CONFIG.loopCrossfadeSec, dur * 0.35);
+    const now = ctx.currentTime + 0.04;
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const vg = ctx.createGain();
+    if (isFirst) {
+      // รอบแรกให้ layer.master เป็นตัวคุม fade-in 3 วิ ส่วน voice เต็ม 1.0 แล้วค่อย fade-out 1.5 วิท้ายไฟล์
+      vg.gain.setValueAtTime(1.0, now);
+    } else {
+      // รอบถัดไป: ซ้อนทับกับตัวเก่าด้วยการ crossfade 1.5 วินาที
+      vg.gain.setValueAtTime(0.0001, now);
+      vg.gain.linearRampToValueAtTime(1.0, now + xfade);
+    }
+
+    const outStart = now + Math.max(xfade, dur - xfade);
+    vg.gain.setValueAtTime(1.0, outStart);
+    vg.gain.linearRampToValueAtTime(0.0001, now + dur);
+
+    src.connect(vg).connect(layer.master);
+    src.start(now);
+    src.stop(now + dur + 0.06);
+
+    const voice = { s: src, g: vg };
+    layer.voices.push(voice);
+    src.onended = () => {
+      layer.voices = layer.voices.filter(x => x !== voice);
+    };
+
+    // ปล่อยตัวถัดไปก่อนจบ xfade (1.5 วิ) เพื่อซ้อน 2 ตัวแบบไร้รอยต่อ
+    const nextMs = Math.max(500, Math.round((dur - xfade) * 1000));
+    layer.tm = setTimeout(() => {
+      scheduleAmbVoice(layer, buffer, false);
+    }, nextMs);
+  }
+
+  async function startAmbLayer(id, targetVol, fadeSec) {
+    const master = ctx.createGain();
+    const now = ctx.currentTime;
+    master.gain.setValueAtTime(0.0001, now);
+
+    const layer = {
+      id,
+      targetVol,
+      master,
+      voices: [],
+      tm: null,
+      off: false,
+    };
+    master.connect(ambFilter);
+    activeAmb.set(id, layer);
+
+    let buffer;
+    try {
+      buffer = await loadBuffer(resolveAmbienceUrl(id));
+    } catch (err) {
+      console.warn(err.message);
+      if (activeAmb.get(id) === layer) activeAmb.delete(id);
+      try {
+        master.disconnect();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    if (layer.off || activeAmb.get(id) !== layer) return;
+
+    const startNow = ctx.currentTime;
+    const dur = Math.max(0.25, fadeSec);
+    layer.master.gain.cancelScheduledValues(startNow);
+    layer.master.gain.setValueAtTime(0.0001, startNow);
+    layer.master.gain.linearRampToValueAtTime(Math.max(0.0001, layer.targetVol), startNow + dur);
+
+    scheduleAmbVoice(layer, buffer, true);
+  }
+
   const Sound = {
     vol,
     TRACK_PROFILES,
+    AMBIENCE_CONFIG,
+
     unlock() {
       if (!ensureContext()) return false;
       if (ctx.state !== 'running') {
@@ -252,8 +504,8 @@ export function installAudioEngine() {
       if (wantMusic && (!curMusic || curMusic.id !== wantMusic)) {
         Sound.music(wantMusic);
       }
-      if (wantAmb && (!curAmb || curAmb.id !== wantAmb.id)) {
-        Sound.ambient(wantAmb.id, { volume: wantAmb.volume });
+      if (wantAmbMap) {
+        Sound.ambients(wantAmbMap, { fadeSec: wantAmbFade });
       }
       return true;
     },
@@ -281,7 +533,7 @@ export function installAudioEngine() {
       if (!ctx) return;
       if (curMusic && curMusic.id === wantMusic && !curMusic.off) return;
 
-      fadeOutSession(curMusic, fadeSec);
+      fadeOutMusicSession(curMusic, fadeSec);
       curMusic = null;
       if (!wantMusic) return;
 
@@ -304,49 +556,47 @@ export function installAudioEngine() {
       playMusicPass(session, buffer, profile);
     },
 
-    async ambient(id, { volume = 0.24, fadeSec = 1.2 } = {}) {
-      wantAmb = id ? { id, volume } : null;
+    // ตั้งชั้นเสียงบรรยากาศหลายชั้นพร้อมกัน (สูงสุดไม่เกิน 3 เสียง, crossfade 3 วิ, วนลูปซ้อน 2 ตัว crossfade 1.5 วิ)
+    ambients(layersMap = {}, { fadeSec = AMBIENCE_CONFIG.seasonCrossfadeSec } = {}) {
+      const capped = capLayers(layersMap || {}, AMBIENCE_CONFIG.maxLayers);
+      wantAmbMap = capped;
+      wantAmbFade = fadeSec;
       if (!ctx) return;
-      if (curAmb && curAmb.id === id && !curAmb.off) {
-        // อัปเดตความดังถ้าฉากเดียวกันแต่ต้องการเบาลง/ดังขึ้น
-        const now = ctx.currentTime;
-        for (const node of curAmb.nodes) {
-          node.g.gain.setTargetAtTime(Math.max(0.0001, volume), now, 0.3);
+
+      const now = ctx.currentTime;
+      const dur = Math.max(0.25, fadeSec);
+
+      // 1. ค่อยๆ ปิดชั้นเสียงที่ไม่อยู่ในชุดใหม่
+      for (const [id, layer] of activeAmb.entries()) {
+        if (!(id in capped)) {
+          activeAmb.delete(id);
+          stopAmbLayer(layer, dur);
         }
-        return;
       }
 
-      fadeOutSession(curAmb, fadeSec);
-      curAmb = null;
-      if (!id) return;
-
-      const session = { id, nodes: [], tm: null, off: false };
-      curAmb = session;
-
-      let buffer;
-      try {
-        buffer = await loadBuffer(resolveSfxUrl(id));
-      } catch (err) {
-        console.warn(err.message);
-        if (curAmb === session) curAmb = null;
-        return;
+      // 2. อัปเดตความดังชั้นเดิม หรือโหลดและเฟดเข้าชั้นใหม่ (lazy load เฉพาะไฟล์ที่ใช้)
+      for (const [id, targetVol] of Object.entries(capped)) {
+        const existing = activeAmb.get(id);
+        if (existing && !existing.off) {
+          if (Math.abs(existing.targetVol - targetVol) > 0.002) {
+            existing.targetVol = targetVol;
+            try {
+              existing.master.gain.cancelScheduledValues(now);
+              existing.master.gain.setValueAtTime(Math.max(0.0001, existing.master.gain.value), now);
+              existing.master.gain.linearRampToValueAtTime(Math.max(0.0001, targetVol), now + dur);
+            } catch {
+              // ignore
+            }
+          }
+        } else {
+          startAmbLayer(id, targetVol, dur);
+        }
       }
-      if (session.off || curAmb !== session) return;
+    },
 
-      const now = ctx.currentTime + 0.04;
-      const src = ctx.createBufferSource();
-      src.buffer = buffer;
-      src.loop = true;
-      src.loopStart = Math.min(0.08, buffer.duration * 0.1);
-      src.loopEnd = Math.max(src.loopStart + 0.2, buffer.duration - 0.14);
-
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(Math.max(0.0001, volume), now + Math.max(0.5, fadeSec));
-
-      src.connect(g).connect(ambFilter);
-      src.start(now);
-      session.nodes.push({ s: src, g });
+    // คง API เดิมไว้เพื่อความเข้ากันได้ (ส่งต่อไปยัง ambients)
+    ambient(id, { volume = AMBIENCE_CONFIG.baseGain, fadeSec = AMBIENCE_CONFIG.seasonCrossfadeSec } = {}) {
+      Sound.ambients(id ? { [id]: volume } : {}, { fadeSec });
     },
 
     set(k, v) {
@@ -364,18 +614,27 @@ export function installAudioEngine() {
     },
 
     get ambientPlaying() {
-      return curAmb?.id || null;
+      return [...activeAmb.keys()];
     },
 
     stop() {
       wantMusic = null;
-      wantAmb = null;
-      fadeOutSession(curMusic, 0.4);
-      fadeOutSession(curAmb, 0.4);
+      wantAmbMap = null;
+      fadeOutMusicSession(curMusic, 0.4);
       curMusic = null;
-      curAmb = null;
+      for (const [id, layer] of activeAmb.entries()) {
+        activeAmb.delete(id);
+        stopAmbLayer(layer, 0.4);
+      }
     },
   };
+
+  // เริ่มปลดล็อกเสียงหลังผู้เล่นแตะจอ/กดปุ่มครั้งแรก (และไม่โหลดไฟล์ใดๆ ก่อนหน้านั้น)
+  const unlockOnce = () => {
+    Sound.unlock();
+  };
+  document.addEventListener('pointerdown', unlockOnce, { once: true, passive: true });
+  document.addEventListener('keydown', unlockOnce, { once: true, passive: true });
 
   document.addEventListener('visibilitychange', () => {
     if (!ctx) return;

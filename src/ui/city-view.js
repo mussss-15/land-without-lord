@@ -3,6 +3,7 @@
 import { FORT, matters, SEASON_KEYS } from '../engine/index.js';
 import { formatEntry } from '../content/loader.js';
 import { icon, sliceSvg } from './assets.js';
+import { AMBIENCE_CONFIG, computeAmbienceMix } from './audio.js';
 
 // พิกัดหมุดบนผืน 390x480 และไอคอนจาก catalog.json (เว้นระยะขอบซ้าย/ขวาเพื่อไม่ให้ล้นที่ 360px)
 export const PIN_MAP = Object.freeze({
@@ -137,32 +138,23 @@ export function renderCityView(S, bundle) {
   `;
 }
 
-export function syncSeasonMusic(S) {
+export function syncSeasonMusic(S, opts = {}) {
   if (!globalThis.Sound) return;
+  const ambMix = computeAmbienceMix(S, opts);
+  globalThis.Sound.ambients?.(ambMix, { fadeSec: AMBIENCE_CONFIG.seasonCrossfadeSec });
+
   if (!S) {
     globalThis.Sound.music('title');
-    globalThis.Sound.ambient?.('wind', { volume: 0.16 });
     return;
   }
   if (S.stats?.over || S.done >= FORT.act1Seasons) {
     const won = !S.stats?.over && Boolean(S.stats?.closeWin);
     globalThis.Sound.music(won ? 'glory' : 'sorrow');
-    globalThis.Sound.ambient?.(won ? 'crowd' : 'wind', { volume: won ? 0.16 : 0.22 });
     return;
   }
   if (S.turnPhase === 'end-battles' || S.turnPhase === 'close-battle' || S.activeBattle) {
-    const ab = S.activeBattle;
-    globalThis.Sound.music(ab?.where === 'close' ? 'boss' : 'battle');
-    const fiery = ['village', 'rampart', 'siege1', 'stockade'].includes(ab?.field);
-    globalThis.Sound.ambient?.(fiery ? 'fire' : 'wind', { volume: 0.16 });
+    globalThis.Sound.music(S.activeBattle?.where === 'close' ? 'boss' : 'battle');
     return;
   }
-  if (S.q === 3) {
-    globalThis.Sound.music('winter');
-    const burned = Boolean(S.local?.lastRaid && !S.local.lastRaid.win);
-    globalThis.Sound.ambient?.(burned ? 'fire' : 'wind', { volume: burned ? 0.22 : 0.26 });
-    return;
-  }
-  globalThis.Sound.music('city');
-  globalThis.Sound.ambient?.('crowd', { volume: 0.24 });
+  globalThis.Sound.music(S.q === 3 ? 'winter' : 'city');
 }

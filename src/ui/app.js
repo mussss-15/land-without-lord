@@ -274,7 +274,8 @@ export function createApp(rootEl, bundle) {
     applyPlayerNameText(rootEl, S);
     updateLive();
     startFlagLoop(rootEl);
-    syncSeasonMusic(S);
+    const mapOpen = app.tab === 'army' && (app.mobilePanelOpen || isDesktop());
+    syncSeasonMusic(S, { mapOpen });
 
     if (prevScroll) {
       const ws = rootEl.querySelector('.work-scroll');

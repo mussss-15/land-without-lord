@@ -11,7 +11,16 @@ import { fileURLToPath } from 'node:url';
 import * as E from '../src/engine/index.js';
 import { buildContentBundle, getSeasonNews } from '../src/content/loader.js';
 import { pickTutorialKey, TUTORIAL_TIPS } from '../src/ui/tutorial.js';
-import { CUSTOM_MUSIC_IDS, resolveMusicUrl, TRACK_PROFILES } from '../src/ui/audio.js';
+import {
+  AMBIENCE_CONFIG,
+  computeAmbienceMix,
+  crowdRatioForPop,
+  CUSTOM_AMBIENCE_IDS,
+  CUSTOM_MUSIC_IDS,
+  resolveAmbienceUrl,
+  resolveMusicUrl,
+  TRACK_PROFILES,
+} from '../src/ui/audio.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -118,6 +127,71 @@ test('Audio mix: custom 7 Act 1 tracks exist in audio/music/ with locked gains, 
   assert.equal(TRACK_PROFILES.winter.gapMax, 60);
   assert.equal(TRACK_PROFILES.battle.gapMax, 0);
   assert.equal(TRACK_PROFILES.boss.gapMax, 0);
+});
+
+test('Ambience mix: 9 upgraded files exist, seasonal + map water (35%) + rain (30%) + fire/wind + crowd disabled (<=40%) + max 3 layers', () => {
+  assert.equal(CUSTOM_AMBIENCE_IDS.length, 9);
+  for (const id of CUSTOM_AMBIENCE_IDS) {
+    assert.equal(resolveAmbienceUrl(id), `./audio/ambience/${id}.mp3`);
+    const fp = path.join(ROOT, 'audio/ambience', `${id}.mp3`);
+    assert.ok(fs.existsSync(fp), `Missing ambience file: ${fp}`);
+    assert.ok(fs.statSync(fp).size > 100_000, `Ambience file too small: ${id}.mp3`);
+  }
+
+  assert.equal(AMBIENCE_CONFIG.seasonCrossfadeSec, 3.0);
+  assert.equal(AMBIENCE_CONFIG.loopCrossfadeSec, 1.5);
+  assert.equal(AMBIENCE_CONFIG.mapWaterRatio, 0.35);
+  assert.equal(AMBIENCE_CONFIG.rainSeasonRatio, 0.3);
+  assert.equal(AMBIENCE_CONFIG.crowdMaxRatio, 0.4);
+  assert.equal(AMBIENCE_CONFIG.enableCrowd, false);
+  assert.equal(AMBIENCE_CONFIG.maxLayers, 3);
+
+  const S = E.createInitialState(1, { name: 'ทดสอบ' });
+  const base = AMBIENCE_CONFIG.baseGain;
+
+  // 1. Seasonal ambience per quarter (no crowd played when enableCrowd === false)
+  for (const [q, key] of [
+    [0, 'spring'],
+    [1, 'summer'],
+    [2, 'autumn'],
+    [3, 'winter'],
+  ]) {
+    S.q = q;
+    const mix = computeAmbienceMix(S, { mapOpen: false });
+    assert.deepEqual(Object.keys(mix), [key]);
+    assert.equal(mix[key], base);
+    assert.equal(mix.crowd, undefined);
+  }
+
+  // 2. Map view adds water at 35% of seasonal level
+  S.q = 0;
+  const mapMix = computeAmbienceMix(S, { mapOpen: true });
+  assert.deepEqual(Object.keys(mapMix).sort(), ['spring', 'water']);
+  assert.ok(Math.abs(mapMix.water - mapMix.spring * 0.35) < 0.001);
+
+  // 3. Rain reduces seasonal to 30% and plays rain
+  const rainMix = computeAmbienceMix(S, { rain: true, mapOpen: true });
+  assert.equal(Object.keys(rainMix).length, 3);
+  assert.ok(Math.abs(rainMix.spring - base * 0.3) < 0.001);
+  assert.equal(rainMix.rain, base);
+  assert.ok(Math.abs(rainMix.water - rainMix.spring * 0.35) < 0.001);
+
+  // 4. Fire / raided uses fire + wind
+  S.q = 3;
+  S.local.lastRaid = { win: false };
+  const fireMix = computeAmbienceMix(S, { mapOpen: false });
+  assert.ok(fireMix.fire > 0 && fireMix.wind > 0);
+  assert.ok(Object.keys(fireMix).length <= 3);
+  S.local.lastRaid = null;
+
+  // 5. Future crowd scaling caps at 40% and total active layers NEVER exceed 3 even with rain + map + crowd
+  assert.equal(crowdRatioForPop(600), 0);
+  assert.ok(crowdRatioForPop(1500) > 0 && crowdRatioForPop(1500) < 0.4);
+  assert.equal(crowdRatioForPop(10000), 0.4);
+  S.q = 1;
+  S.home.civ = 3000;
+  const stressMix = computeAmbienceMix(S, { rain: true, mapOpen: true, enableCrowd: true });
+  assert.ok(Object.keys(stressMix).length <= 3, `Expected <= 3 layers, got ${Object.keys(stressMix).length}`);
 });
 
 test('Task 12: tutorial keys match catalog.json (6 keys + hand.svg) and respect seen/enabled/context rules', () => {
