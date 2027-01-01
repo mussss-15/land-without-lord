@@ -21,13 +21,42 @@ async function boot() {
     attachTutorial(app);
     attachSettings(app);
     globalThis.__LWL_APP__ = app;
-    const resumed = await app.bootResume();
+    let resumed = false;
+    try {
+      resumed = await app.bootResume();
+    } catch (resumeErr) {
+      console.error('Auto-resume failed, falling back to title:', resumeErr);
+      app.S = null;
+      app.screen = 'title';
+      app.setSessionActive(false);
+    }
     if (!resumed) {
       app.render();
     }
   } catch (err) {
     console.error('Boot failed:', err);
-    root.innerHTML = `<div class="boot-screen"><p>โหลดเกมไม่สำเร็จ กรุณาเปิดผ่านเว็บเซิร์ฟเวอร์</p></div>`;
+    const detail = String(err?.message || err || '').slice(0, 140);
+    root.innerHTML = `
+      <div class="boot-screen" style="padding:20px;text-align:center;max-width:420px;margin:auto">
+        <p style="font-weight:700;margin:0 0 6px">โหลดข้อมูลเกมไม่สำเร็จ</p>
+        <p style="font-size:13px;opacity:0.85;margin:0 0 12px">${detail || 'สัญญาณเน็ตอาจขาดช่วงหรือไฟล์แคชค้าง'}</p>
+        <div style="display:grid;gap:8px;width:100%">
+          <button type="button" class="g-btn gold" id="btn-boot-retry">ลองโหลดใหม่</button>
+          <button type="button" class="g-btn paper" id="btn-boot-reset-session">กลับหน้าแรก (ไม่ลบเซฟ)</button>
+        </div>
+      </div>
+    `;
+    document.getElementById('btn-boot-retry')?.addEventListener('click', () => {
+      location.reload();
+    });
+    document.getElementById('btn-boot-reset-session')?.addEventListener('click', () => {
+      try {
+        localStorage.setItem('lwl-session-active-v1', '0');
+      } catch {
+        // ignore
+      }
+      location.reload();
+    });
   }
 }
 

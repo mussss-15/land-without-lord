@@ -146,14 +146,31 @@ export function getSeasonNews(bundle, S, y, q) {
   });
 }
 
-// โหลดในเบราว์เซอร์ด้วย fetch
+async function fetchJsonWithRetry(url, retries = 2) {
+  let lastErr;
+  for (let i = 0; i <= retries; i++) {
+    try {
+      const r = await fetch(url, { cache: 'no-cache' });
+      if (!r.ok) throw new Error(`HTTP ${r.status} (${url})`);
+      return await r.json();
+    } catch (err) {
+      lastErr = err;
+      if (i < retries) {
+        await new Promise(res => setTimeout(res, 350 * (i + 1)));
+      }
+    }
+  }
+  throw lastErr;
+}
+
+// โหลดในเบราว์เซอร์ด้วย fetch (ตรวจสถานะ HTTP + ลองซ้ำอัตโนมัติเมื่อเน็ตมือถือสะดุด)
 export async function loadContent(basePath = '.') {
   const p = basePath.replace(/\/$/, '');
   const [village, fort, events, extra] = await Promise.all([
-    fetch(`${p}/game-kit/content/village.json`).then(r => r.json()),
-    fetch(`${p}/game-kit/content/fort.json`).then(r => r.json()),
-    fetch(`${p}/game-kit/content/events.json`).then(r => r.json()),
-    fetch(`${p}/src/content/act1-extra.json`).then(r => r.json()),
+    fetchJsonWithRetry(`${p}/game-kit/content/village.json`),
+    fetchJsonWithRetry(`${p}/game-kit/content/fort.json`),
+    fetchJsonWithRetry(`${p}/game-kit/content/events.json`),
+    fetchJsonWithRetry(`${p}/src/content/act1-extra.json`),
   ]);
   return buildContentBundle({ village, fort, events, extra });
 }
