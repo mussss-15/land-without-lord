@@ -17,12 +17,12 @@ function renderWarlordDetailHtml(w, record) {
   if (!w) return '';
   const status = record?.status || 'unknown';
   const undiscovered = status === 'unknown';
-  const chap = E.CHAPTER_META[w.act];
+  const bloc = E.WARLORD_BLOCS.find(b => b.id === w.bloc);
   const portraitSvg = historicalPortrait(w.id, { undiscovered });
   const statusText = undiscovered
-    ? `ยังไม่พบตัว · ปรากฏใน${chap.title}`
+    ? `ยังไม่พบตัว · เริ่มเรืองอำนาจราว ค.ศ. ${w.riseYear}`
     : status === 'heard'
-      ? 'ได้ยินกิตติศัพท์แล้ว · ยังไม่เคยประมือ'
+      ? `ได้ยินกิตติศัพท์แล้ว · เรืองอำนาจ ค.ศ. ${w.riseYear}`
       : STATUS_LABELS[status] || status;
 
   return `
@@ -32,7 +32,7 @@ function renderWarlordDetailHtml(w, record) {
           <div class="comp-detail-portrait${undiscovered ? ' is-locked' : ''}">${portraitSvg}</div>
           <div class="comp-detail-meta">
             <div class="badge-row">
-              <span class="badge ${undiscovered ? '' : 'gold'}">บทที่ ${w.act}</span>
+              <span class="badge ${undiscovered ? '' : 'gold'}">${bloc?.short || w.faction}</span>
               <span class="badge ${undiscovered ? 'warn' : 'us'}">${STATUS_LABELS[status]}</span>
             </div>
             <h3>${w.th} <small>${w.zh}</small></h3>
@@ -51,46 +51,59 @@ function renderWarlordDetailHtml(w, record) {
 }
 
 function renderWarlordsTab(app, profile) {
-  const filterAct = app.compendiumFilter || 0;
-  const list = filterAct
-    ? E.WARLORD_CATALOG.filter(w => w.act === filterAct)
-    : E.WARLORD_CATALOG;
+  const filterBloc = app.compendiumBloc || 'all';
   const selectedId = app.compendiumWarlord || '';
+  const visibleBlocs =
+    filterBloc === 'all'
+      ? E.WARLORD_BLOCS
+      : E.WARLORD_BLOCS.filter(b => b.id === filterBloc);
 
   const filterHtml = `
-    <div class="comp-filters" role="group" aria-label="กรองตามบท">
-      ${[
-        [0, `ทั้งหมด (${E.WARLORD_CATALOG.length})`],
-        [1, 'บทที่ 1'],
-        [2, 'บทที่ 2'],
-        [3, 'บทที่ 3'],
-        [4, 'บทที่ 4'],
-      ]
-        .map(
-          ([actId, label]) =>
-            `<button type="button" class="comp-chip" data-comp-filter="${actId}" aria-pressed="${filterAct === actId}">${label}</button>`,
-        )
-        .join('')}
+    <div class="comp-filters" role="group" aria-label="กรองตามขั้วอำนาจ">
+      <button type="button" class="comp-chip" data-comp-bloc="all" aria-pressed="${filterBloc === 'all'}">ทั้งหมด (${E.WARLORD_CATALOG.length})</button>
+      ${E.WARLORD_BLOCS.map(b => {
+        const count = E.WARLORD_CATALOG.filter(w => w.bloc === b.id).length;
+        return `<button type="button" class="comp-chip" data-comp-bloc="${b.id}" aria-pressed="${filterBloc === b.id}">${b.short} (${count})</button>`;
+      }).join('')}
     </div>
   `;
 
-  const cardsHtml = list
-    .map(w => {
-      const rec = profile.warlords[w.id];
-      const status = rec?.status || 'unknown';
-      const undiscovered = status === 'unknown';
-      const isSelected = selectedId === w.id;
-      const portraitSvg = historicalPortrait(w.id, { undiscovered });
+  const sectionsHtml = visibleBlocs
+    .map(bloc => {
+      const members = E.WARLORD_CATALOG.filter(w => w.bloc === bloc.id);
+      const foundCount = members.filter(w => Boolean(profile.warlords[w.id])).length;
+      const cardsHtml = members
+        .map(w => {
+          const rec = profile.warlords[w.id];
+          const status = rec?.status || 'unknown';
+          const undiscovered = status === 'unknown';
+          const isSelected = selectedId === w.id;
+          const portraitSvg = historicalPortrait(w.id, { undiscovered });
+          return `
+            <button type="button" class="warlord-card${undiscovered ? ' locked' : ' found'}${isSelected ? ' selected' : ''}" data-comp-warlord="${w.id}" aria-pressed="${isSelected}">
+              <div class="warlord-portrait">${portraitSvg}</div>
+              <div class="warlord-card-info">
+                <span class="warlord-act">ค.ศ. ${w.riseYear}${undiscovered ? '' : ' · เปิดแฟ้ม'}</span>
+                <b>${w.th}</b>
+                <small>${w.faction}</small>
+                <span class="warlord-status ${undiscovered ? 'st-locked' : 'st-heard'}">${STATUS_LABELS[status]}</span>
+              </div>
+            </button>
+          `;
+        })
+        .join('');
+
       return `
-        <button type="button" class="warlord-card${undiscovered ? ' locked' : ' found'}${isSelected ? ' selected' : ''}" data-comp-warlord="${w.id}" aria-pressed="${isSelected}">
-          <div class="warlord-portrait">${portraitSvg}</div>
-          <div class="warlord-card-info">
-            <span class="warlord-act">บทที่ ${w.act}${undiscovered ? '' : ' · เปิดแฟ้ม'}</span>
-            <b>${w.th}</b>
-            <small>${w.faction}</small>
-            <span class="warlord-status ${undiscovered ? 'st-locked' : 'st-heard'}">${STATUS_LABELS[status]}</span>
+        <section class="comp-chapter">
+          <div class="comp-chapter-head">
+            <div>
+              <h3>${bloc.title}</h3>
+              <small>${bloc.desc}</small>
+            </div>
+            <span class="badge ${foundCount > 0 ? 'gold' : ''}">${foundCount} / ${members.length}</span>
           </div>
-        </button>
+          <div class="warlord-grid">${cardsHtml}</div>
+        </section>
       `;
     })
     .join('');
@@ -98,7 +111,7 @@ function renderWarlordsTab(app, profile) {
   return `
     ${filterHtml}
     <p class="hint-line" style="margin:6px 0 8px">แตะการ์ดขุนศึกแต่ละนายเพื่ออ่านข่าวกรองและประวัติ — ขุนศึกที่ยังไม่พบตัวจะปรากฏเป็นเงามืดจนกว่าเหตุการณ์หรือศึกนั้นจะมาถึง</p>
-    <div class="warlord-grid">${cardsHtml}</div>
+    ${sectionsHtml}
   `;
 }
 
@@ -107,13 +120,13 @@ function renderAchievementsTab(app, profile) {
   const acts = filterAct ? [filterAct] : [1, 2, 3, 4];
 
   const filterHtml = `
-    <div class="comp-filters" role="group" aria-label="กรองตามบท">
+    <div class="comp-filters" role="group" aria-label="กรองตามยุคสมัย">
       ${[
         [0, `ทั้งหมด (${E.ACHIEVEMENT_DEFS.length})`],
-        [1, 'บทที่ 1 (12)'],
-        [2, 'บทที่ 2 (6)'],
-        [3, 'บทที่ 3 (6)'],
-        [4, 'บทที่ 4 (6)'],
+        [1, '1351–1353 (12)'],
+        [2, '1354–1359 (6)'],
+        [3, '1360–1364 (6)'],
+        [4, '1365–1368 (6)'],
       ]
         .map(
           ([actId, label]) =>
@@ -158,7 +171,7 @@ function renderAchievementsTab(app, profile) {
           <div class="comp-chapter-head">
             <div>
               <h3>${meta.title}</h3>
-              <small>${meta.years} · ${meta.open ? 'เปิดเส้นทางแล้ว' : 'บทถัดไปที่กำลังจัดเตรียม'}</small>
+              <small>${meta.years} · ${meta.open ? 'เปิดเส้นทางแล้ว' : 'ช่วงยุคถัดไปที่กำลังจัดเตรียม'}</small>
             </div>
             <span class="badge ${got > 0 ? 'gold' : ''}">${got} / ${defs.length}</span>
           </div>
@@ -174,7 +187,8 @@ function renderAchievementsTab(app, profile) {
 export function attachCompendium(app) {
   app.compendiumOpen = false;
   app.compendiumTab = 'warlords'; // 'warlords' | 'achievements'
-  app.compendiumFilter = 0; // 0 = all, 1..4 = act
+  app.compendiumBloc = 'all'; // 'all' | 'yuan' | 'zhu' | 'song' | 'rivals'
+  app.compendiumFilter = 0; // 0 = all, 1..4 = era
   app.compendiumWarlord = '';
 
   function renderCompendium() {
@@ -198,7 +212,7 @@ export function attachCompendium(app) {
             <div class="comp-head-row">
               <div>
                 <h2>หอจารึกแผ่นดิน</h2>
-                <p class="comp-sub">ทำเนียบขุนศึกและตราเกียรติยศตลอด 4 บทแห่งยุคปลายหยวน</p>
+                <p class="comp-sub">ทำเนียบขุนศึกตามขั้วอำนาจและตราเกียรติยศ ค.ศ. 1351–1368</p>
               </div>
               <button type="button" class="icon-btn" id="btn-compendium-close-x" aria-label="ปิดหอจารึก">${icon('close', 20)}</button>
             </div>
@@ -264,6 +278,7 @@ export function attachCompendium(app) {
   app.openCompendium = (tab = 'warlords') => {
     app.compendiumOpen = true;
     app.compendiumTab = tab;
+    app.compendiumBloc = 'all';
     app.compendiumFilter = 0;
     app.compendiumWarlord = '';
     if (!refreshHost(false)) {
@@ -302,8 +317,15 @@ export function attachCompendium(app) {
       if (btn?.dataset.compTab) {
         a.playSfx?.('click');
         a.compendiumTab = btn.dataset.compTab;
+        a.compendiumBloc = 'all';
         a.compendiumFilter = 0;
         a.compendiumWarlord = '';
+        refreshHost(false);
+        return true;
+      }
+      if (btn?.dataset.compBloc !== undefined) {
+        a.playSfx?.('click');
+        a.compendiumBloc = btn.dataset.compBloc || 'all';
         refreshHost(false);
         return true;
       }

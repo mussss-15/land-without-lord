@@ -373,7 +373,7 @@ export function createApp(rootEl, bundle) {
             <div class="title-logo">${globalThis.UI.logo(64)}</div>
             <span data-flag="yuan" data-flag-size="32"></span>
           </div>
-          <p class="title-sub">บทที่ 1: ปฐมบทลุ่มน้ำหวย · ค.ศ. 1351–1353</p>
+          <p class="title-sub">ค.ศ. 1351–1353 · ลุ่มน้ำหวย ปลายราชวงศ์หยวน</p>
         </div>
         <div class="title-cover-foot">
           ${warnHtml}

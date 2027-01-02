@@ -5,11 +5,38 @@ export const PROFILE_KEY = 'lwl-profile-v1';
 export const PROFILE_VERSION = 1;
 
 export const CHAPTER_META = Object.freeze({
-  1: { id: 1, title: 'บทที่ 1: ปฐมบทลุ่มน้ำหวย', years: 'ค.ศ. 1351–1353', open: true },
-  2: { id: 2, title: 'บทที่ 2: ขุนศึกครองเมือง', years: 'ค.ศ. 1354–1359', open: false },
-  3: { id: 3, title: 'บทที่ 3: ชิงความเป็นใหญ่', years: 'ค.ศ. 1360–1364', open: false },
-  4: { id: 4, title: 'บทที่ 4: รวมแผ่นดิน', years: 'ค.ศ. 1365–1368', open: false },
+  1: { id: 1, title: 'ยุคที่ 1: ไฟลุกท่วมลุ่มหวย', years: 'ค.ศ. 1351–1353', open: true },
+  2: { id: 2, title: 'ยุคที่ 2: ขุนศึกชิงหัวเมือง', years: 'ค.ศ. 1354–1359', open: false },
+  3: { id: 3, title: 'ยุคที่ 3: มหาสงครามแยงซี', years: 'ค.ศ. 1360–1364', open: false },
+  4: { id: 4, title: 'ยุคที่ 4: ชิงบัลลังก์แผ่นดิน', years: 'ค.ศ. 1365–1368', open: false },
 });
+
+export const WARLORD_BLOCS = Object.freeze([
+  {
+    id: 'yuan',
+    title: 'ราชสำนักต้าหยวน',
+    short: 'ต้าหยวน',
+    desc: 'อำนาจหลวงแห่งต้าตูและทัพม้าภาคเหนือ',
+  },
+  {
+    id: 'zhu',
+    title: 'ฝ่ายจูหยวนจาง',
+    short: 'ฝ่ายจู',
+    desc: 'ขั้วอำนาจใหม่แห่งเจียงหนานและจี๋ชิ่ง',
+  },
+  {
+    id: 'song',
+    title: 'ก๊กผ้าแดง · ราชวงศ์ซ่ง',
+    short: 'ผ้าแดง–ซ่ง',
+    desc: 'กองทัพโพกผ้าแดงสายเหนือผู้จุดไฟลุกฮือ',
+  },
+  {
+    id: 'rivals',
+    title: 'ก๊กอิสระ · แยงซี–ซื่อชวน',
+    short: 'ก๊กอิสระ',
+    desc: 'แคว้นฮั่น แคว้นโจว แคว้นเซี่ย และเจ้าทะเล',
+  },
+]);
 
 function joinedCount(S) {
   return (S?.local?.villages || []).filter(v => v.in).length;
@@ -288,45 +315,14 @@ export const ACHIEVEMENT_DEFS = Object.freeze([
   },
 ]);
 
-// ทำเนียบขุนศึกประวัติศาสตร์ 16 นาย (ทุก id ตรงกับ Faces.HISTORY ใน game-kit/js/faces.js 100%)
+// ทำเนียบขุนศึกประวัติศาสตร์ 16 นาย แบ่งตามขั้วอำนาจ (ทุก id ตรงกับ Faces.HISTORY 100%)
 export const WARLORD_CATALOG = Object.freeze([
-  // --- เปิดแฟ้มข่าวกรองได้จริงในบทที่ 1 (4 นาย) ---
-  {
-    id: 'liuft',
-    act: 1,
-    th: 'หลิวฝูทง',
-    zh: '劉福通',
-    faction: 'ซ่ง · โพกผ้าแดง',
-    epithet: 'ผู้จุดไฟลุกฮือลุ่มน้ำหวย',
-    rumor: 'ข่าวลือจากแรงงานขุดแม่น้ำว่ามีผู้นำลัทธิบัวขาวเตรียมชูธงผ้าแดงในฤดูร้อน ค.ศ. 1351',
-    bio: 'แกนนำกบฏโพกผ้าแดงสายเหนือ ใช้คำทำนายศิลาตาเดียวปลุกชาวบ้านลุ่มน้ำหวยลุกฮือจนสะเทือนทั้งแผ่นดินหยวน',
-    discoverWhen: S => Boolean(S?.events?.fired?.['red-turban']),
-  },
-  {
-    id: 'guozx',
-    act: 1,
-    th: 'กัวจื่อซิง',
-    zh: '郭子興',
-    faction: 'ซ่ง · เหาโจว',
-    epithet: 'จอมคนเหาโจวใจร้อน',
-    rumor: 'เศรษฐีท้องถิ่นแถบเหาโจวกำลังซ่องสุมกำลังอาสา รอวันชิงเมืองจากขุนนางหยวน',
-    bio: 'ผู้นำทัพผ้าแดงผู้ยึดเมืองเหาโจวในปี ค.ศ. 1352 และเป็นแม่ทัพใหญ่คนแรกที่รับจูหยวนจางเข้าใต้ร่มธง',
-    discoverWhen: S => Boolean(S?.events?.fired?.haozhou || S?.local?.rebelUnlocked),
-  },
-  {
-    id: 'zhangsc',
-    act: 1,
-    th: 'จางซื่อเฉิง',
-    zh: '張士誠',
-    faction: 'แคว้นโจว',
-    epithet: 'เจ้าเกลือแห่งเกาโหย่ว',
-    rumor: 'พ่อค้าเกลือเถื่อนทางตะวันออกเริ่มรวมพลปิดเส้นทางค้าเกลือและตั้งตนเป็นอิสระ',
-    bio: 'อดีตคนแจวเรือขนเกลือที่ชูธงตั้งแคว้นโจว ณ เกาโหย่วในปี ค.ศ. 1353 ก่อนแผ่ขยายครองเจียงหนานอันมั่งคั่ง',
-    discoverWhen: S => Boolean(S?.events?.fired?.['zhang-rise'] || S?.world?.modifiers?.saltShortage),
-  },
+  // --- ขั้วอำนาจ: ราชสำนักต้าหยวน (4 นาย) ---
   {
     id: 'toghto',
     act: 1,
+    bloc: 'yuan',
+    riseYear: 1351,
     th: 'ทัวทัว',
     zh: '脫脫',
     faction: 'ราชสำนักต้าหยวน',
@@ -335,11 +331,52 @@ export const WARLORD_CATALOG = Object.freeze([
     bio: 'อัครเสนาบดีผู้คุมทัพกลางต้าหยวน เป็นเสาหลักสุดท้ายที่ค้ำจุนอำนาจราชสำนักก่อนเกิดวิกฤตการเมือง ณ เกาโหย่ว',
     discoverWhen: S => (S?.year || 1351) >= 1352 || Boolean(S?.events?.fired?.toqto),
   },
+  {
+    id: 'chaghan',
+    act: 3,
+    bloc: 'yuan',
+    riseYear: 1355,
+    th: 'ฉาฮั่น เตมูร์',
+    zh: '察罕帖木兒',
+    faction: 'ราชสำนักต้าหยวน',
+    epithet: 'ขุนศึกเหล็กเหอหนาน',
+    rumor: 'ขุนพลผู้จัดตั้งทัพอาสาท้องถิ่นจนกอบกู้ภาคกลางคืนให้ราชสำนักได้สำเร็จ',
+    bio: 'บิดาบุญธรรมของหวังเป่าเป่า ผู้นำทัพภาคเหนือที่เข้มแข็งและเปี่ยมด้วยระเบียบวินัย',
+    discoverWhen: S => Boolean(S?.events?.fired?.chaghan),
+  },
+  {
+    id: 'wangbb',
+    act: 3,
+    bloc: 'yuan',
+    riseYear: 1362,
+    th: 'หวังเป่าเป่า',
+    zh: '王保保',
+    faction: 'ราชสำนักต้าหยวน',
+    epithet: 'จอมทัพม้าแดนเหนือ (เคอเคอ เตมูร์)',
+    rumor: 'ขุนพลหนุ่มผู้คุมทัพม้าเกราะเหล็กเร็วราวพายุ ว่ากันว่าเป็นชายผู้เดียวที่จูหยวนจางยังเกรงขาม',
+    bio: 'ยอดแม่ทัพม้าแห่งต้าหยวน ตีโฉบฉวยรุนแรงในทุ่งราบ เป็นกำแพงเหล็กชิ้นสุดท้ายของแผ่นดินเหนือ',
+    discoverWhen: () => false,
+  },
+  {
+    id: 'toghon',
+    act: 4,
+    bloc: 'yuan',
+    riseYear: 1351,
+    th: 'โตกอน เตมูร์',
+    zh: '妥懽帖睦爾',
+    faction: 'ราชสำนักต้าหยวน',
+    epithet: 'จักรพรรดิฮุ่ยจงแห่งต้าตู',
+    rumor: 'โอรสสวรรค์ในพระราชวังต้าตู ผู้หลงใหลกลไกนาฬิกาและพิธีลับขณะที่แผ่นดินลุกเป็นไฟ',
+    bio: 'จักรพรรดิองค์สุดท้ายของราชวงศ์หยวนในแดนกลาง จุดหมายปลายทางของทั้งผู้จะโค่นบัลลังก์และผู้จะค้ำจุนราชสำนัก',
+    discoverWhen: S => Boolean(S?.events?.fired?.dadu),
+  },
 
-  // --- ขุนศึกใหญ่บทที่ 2 (7 นาย — เงาดำรอพบตัว) ---
+  // --- ขั้วอำนาจ: ฝ่ายจูหยวนจาง (4 นาย) ---
   {
     id: 'zhu',
     act: 2,
+    bloc: 'zhu',
+    riseYear: 1356,
     th: 'จูหยวนจาง',
     zh: '朱元璋',
     faction: 'ฝ่ายจู · เจียงหนาน',
@@ -351,6 +388,8 @@ export const WARLORD_CATALOG = Object.freeze([
   {
     id: 'xuda',
     act: 2,
+    bloc: 'zhu',
+    riseYear: 1356,
     th: 'สวีต๋า',
     zh: '徐達',
     faction: 'ฝ่ายจู',
@@ -362,6 +401,8 @@ export const WARLORD_CATALOG = Object.freeze([
   {
     id: 'chang',
     act: 2,
+    bloc: 'zhu',
+    riseYear: 1356,
     th: 'ฉางอวี้ชุน',
     zh: '常遇春',
     faction: 'ฝ่ายจู',
@@ -373,6 +414,8 @@ export const WARLORD_CATALOG = Object.freeze([
   {
     id: 'liuji',
     act: 2,
+    bloc: 'zhu',
+    riseYear: 1360,
     th: 'หลิวจี',
     zh: '劉基',
     faction: 'ฝ่ายจู',
@@ -381,9 +424,39 @@ export const WARLORD_CATALOG = Object.freeze([
     bio: 'ยอดเสนาธิการผู้วางยุทธศาสตร์ปราบขุนศึกทีละแคว้น และเชี่ยวชาญกลศึกตัดเสบียงกลางสนามรบ',
     discoverWhen: () => false,
   },
+
+  // --- ขั้วอำนาจ: ก๊กผ้าแดง · ราชวงศ์ซ่ง (3 นาย) ---
+  {
+    id: 'liuft',
+    act: 1,
+    bloc: 'song',
+    riseYear: 1351,
+    th: 'หลิวฝูทง',
+    zh: '劉福通',
+    faction: 'ซ่ง · โพกผ้าแดง',
+    epithet: 'ผู้จุดไฟลุกฮือลุ่มน้ำหวย',
+    rumor: 'ข่าวลือจากแรงงานขุดแม่น้ำว่ามีผู้นำลัทธิบัวขาวเตรียมชูธงผ้าแดงในฤดูร้อน ค.ศ. 1351',
+    bio: 'แกนนำกบฏโพกผ้าแดงสายเหนือ ใช้คำทำนายศิลาตาเดียวปลุกชาวบ้านลุ่มน้ำหวยลุกฮือจนสะเทือนทั้งแผ่นดินหยวน',
+    discoverWhen: S => Boolean(S?.events?.fired?.['red-turban']),
+  },
+  {
+    id: 'guozx',
+    act: 1,
+    bloc: 'song',
+    riseYear: 1352,
+    th: 'กัวจื่อซิง',
+    zh: '郭子興',
+    faction: 'ซ่ง · เหาโจว',
+    epithet: 'จอมคนเหาโจวใจร้อน',
+    rumor: 'เศรษฐีท้องถิ่นแถบเหาโจวกำลังซ่องสุมกำลังอาสา รอวันชิงเมืองจากขุนนางหยวน',
+    bio: 'ผู้นำทัพผ้าแดงผู้ยึดเมืองเหาโจวในปี ค.ศ. 1352 และเป็นแม่ทัพใหญ่คนแรกที่รับจูหยวนจางเข้าใต้ร่มธง',
+    discoverWhen: S => Boolean(S?.events?.fired?.haozhou || S?.local?.rebelUnlocked),
+  },
   {
     id: 'hanlin',
     act: 2,
+    bloc: 'song',
+    riseYear: 1355,
     th: 'หานหลินเอ๋อร์',
     zh: '韓林兒',
     faction: 'ราชวงศ์ซ่ง',
@@ -392,9 +465,39 @@ export const WARLORD_CATALOG = Object.freeze([
     bio: 'กษัตริย์หนุ่มแห่งราชวงศ์ซ่งที่เป็นธงสัญลักษณ์รวมใจกบฏผ้าแดง แม้พระราชอำนาจจริงจะอยู่ในมือเหล่าขุนพล',
     discoverWhen: S => Boolean(S?.events?.fired?.song),
   },
+
+  // --- ขั้วอำนาจ: ก๊กอิสระ · แยงซี–ซื่อชวน (5 นาย) ---
+  {
+    id: 'zhangsc',
+    act: 1,
+    bloc: 'rivals',
+    riseYear: 1353,
+    th: 'จางซื่อเฉิง',
+    zh: '張士誠',
+    faction: 'แคว้นโจว',
+    epithet: 'เจ้าเกลือแห่งเกาโหย่ว',
+    rumor: 'พ่อค้าเกลือเถื่อนทางตะวันออกเริ่มรวมพลปิดเส้นทางค้าเกลือและตั้งตนเป็นอิสระ',
+    bio: 'อดีตคนแจวเรือขนเกลือที่ชูธงตั้งแคว้นโจว ณ เกาโหย่วในปี ค.ศ. 1353 ก่อนแผ่ขยายครองเจียงหนานอันมั่งคั่ง',
+    discoverWhen: S => Boolean(S?.events?.fired?.['zhang-rise'] || S?.world?.modifiers?.saltShortage),
+  },
+  {
+    id: 'chenyl',
+    act: 3,
+    bloc: 'rivals',
+    riseYear: 1360,
+    th: 'เฉินโหย่วเลี่ยง',
+    zh: '陳友諒',
+    faction: 'แคว้นฮั่น',
+    epithet: 'เจ้ากองเรือสามแสนแห่งโผหยาง',
+    rumor: 'ว่ากันว่าขุนพลผู้ทะเยอทะยานแห่งลุ่มแยงซีจะต่อเรือหอสูงเสียดฟ้าและยกกองเรือ 300,000 คนลงมาบดขยี้ทุกแคว้น',
+    bio: 'จักรพรรดิแคว้นฮั่นผู้เด็ดขาดและเหี้ยมเกรียม เจ้าของกองเรือรบขนาดมหึมาที่สุดในยุคปลายหยวน',
+    discoverWhen: S => Boolean(S?.events?.fired?.chen),
+  },
   {
     id: 'fang',
     act: 2,
+    bloc: 'rivals',
+    riseYear: 1354,
     th: 'ฟางกั๋วเจิน',
     zh: '方國珍',
     faction: 'กองเรือฟาง',
@@ -406,6 +509,8 @@ export const WARLORD_CATALOG = Object.freeze([
   {
     id: 'xush',
     act: 2,
+    bloc: 'rivals',
+    riseYear: 1351,
     th: 'สวีโซ่วฮุย',
     zh: '徐壽輝',
     faction: 'แคว้นเทียนหวาน',
@@ -414,44 +519,11 @@ export const WARLORD_CATALOG = Object.freeze([
     bio: 'ผู้นำแคว้นเทียนหวานผู้ครอบครองลุ่มแม่น้ำแยงซีตอนกลาง ก่อนอำนาจภายในจะถูกเฉินโหย่วเลี่ยงช่วงชิง',
     discoverWhen: () => false,
   },
-
-  // --- บอสใหญ่บทที่ 3 (4 นาย — เงาดำรอประมือ) ---
-  {
-    id: 'chenyl',
-    act: 3,
-    th: 'เฉินโหย่วเลี่ยง',
-    zh: '陳友諒',
-    faction: 'แคว้นฮั่น',
-    epithet: 'เจ้ากองเรือสามแสนแห่งโผหยาง',
-    rumor: 'ว่ากันว่าขุนพลผู้ทะเยอทะยานแห่งลุ่มแยงซีจะต่อเรือหอสูงเสียดฟ้าและยกกองเรือ 300,000 คนลงมาบดขยี้ทุกแคว้น',
-    bio: 'จักรพรรดิแคว้นฮั่นผู้เด็ดขาดและเหี้ยมเกรียม เจ้าของกองเรือรบขนาดมหึมาที่สุดในยุคปลายหยวน',
-    discoverWhen: S => Boolean(S?.events?.fired?.chen),
-  },
-  {
-    id: 'wangbb',
-    act: 3,
-    th: 'หวังเป่าเป่า',
-    zh: '王保保',
-    faction: 'ราชสำนักต้าหยวน',
-    epithet: 'จอมทัพม้าแดนเหนือ (คอกอ เตมูร์)',
-    rumor: 'ขุนพลหนุ่มผู้คุมทัพม้าเกราะเหล็กเร็วราวพายุ ว่ากันว่าเป็นชายผู้เดียวที่จูหยวนจางยังเกรงขาม',
-    bio: 'ยอดแม่ทัพม้าแห่งต้าหยวน ตีโฉบฉวยรุนแรงในทุ่งราบ เป็นกำแพงเหล็กชิ้นสุดท้ายของแผ่นดินเหนือ',
-    discoverWhen: () => false,
-  },
-  {
-    id: 'chaghan',
-    act: 3,
-    th: 'ฉาฮั่น เตมูร์',
-    zh: '察罕帖木兒',
-    faction: 'ราชสำนักต้าหยวน',
-    epithet: 'ขุนศึกเหล็กเหอหนาน',
-    rumor: 'ขุนพลผู้จัดตั้งทัพอาสาท้องถิ่นจนกอบกู้ภาคกลางคืนให้ราชสำนักได้สำเร็จ',
-    bio: 'บิดาบุญธรรมของหวังเป่าเป่า ผู้นำทัพภาคเหนือที่เข้มแข็งและเปี่ยมด้วยระเบียบวินัย',
-    discoverWhen: S => Boolean(S?.events?.fired?.chaghan),
-  },
   {
     id: 'mingyz',
     act: 3,
+    bloc: 'rivals',
+    riseYear: 1362,
     th: 'หมิงอวี้เจิน',
     zh: '明玉珍',
     faction: 'แคว้นเซี่ย',
@@ -459,19 +531,6 @@ export const WARLORD_CATALOG = Object.freeze([
     rumor: 'ขุนพลตาเดียวผู้แยกทัพบุกยึดดินแดนภูเขาซื่อชวน ตั้งตนเป็นอิสระไม่ก้มหัวให้เฉินโหย่วเลี่ยง',
     bio: 'ผู้สถาปนาแคว้นเซี่ยในดินแดนตะวันตกเฉียงใต้ ป้องกันด่านภูเขาได้แน่นหนาจนยากจะตีฝ่า',
     discoverWhen: () => false,
-  },
-
-  // --- บอสใหญ่บทที่ 4 (1 นาย — บัลลังก์ต้าตู) ---
-  {
-    id: 'toghon',
-    act: 4,
-    th: 'โตกอน เตมูร์',
-    zh: '妥懽帖睦爾',
-    faction: 'ราชสำนักต้าหยวน',
-    epithet: 'จักรพรรดิฮุ่ยจงแห่งต้าตู',
-    rumor: 'โอรสสวรรค์ในพระราชวังต้าตู ผู้หลงใหลกลไกนาฬิกาและพิธีลับขณะที่แผ่นดินลุกเป็นไฟ',
-    bio: 'จักรพรรดิองค์สุดท้ายของราชวงศ์หยวนในแดนกลาง จุดหมายปลายทางของทั้งผู้จะโค่นบัลลังก์และผู้จะค้ำจุนราชสำนัก',
-    discoverWhen: S => Boolean(S?.events?.fired?.dadu),
   },
 ]);
 
@@ -645,10 +704,12 @@ export function validateCompendiumCatalog(facesHistory = null) {
     if (typeof a.check !== 'function') issues.push(`missing check() on ${a.id}`);
   }
   const seenW = new Set();
+  const validBlocs = new Set(WARLORD_BLOCS.map(b => b.id));
   for (const w of WARLORD_CATALOG) {
     if (seenW.has(w.id)) issues.push(`duplicate warlord id: ${w.id}`);
     seenW.add(w.id);
     if (!CHAPTER_META[w.act]) issues.push(`invalid act on warlord ${w.id}: ${w.act}`);
+    if (!validBlocs.has(w.bloc)) issues.push(`invalid bloc on warlord ${w.id}: ${w.bloc}`);
     if (facesHistory && !facesHistory[w.id]) {
       issues.push(`warlord ${w.id} missing in Faces.HISTORY`);
     }

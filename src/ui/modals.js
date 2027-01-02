@@ -354,7 +354,7 @@ function renderSeasonReportModal(app) {
         </div>
         <div class="overlay-foot">
           <button type="button" class="g-btn gold full-btn" id="btn-next-season">
-            ${S.stats.over ? 'ดูบทสรุปพงศาวดาร' : willHit1353 ? 'เปิดม้วนสรุปบทที่ 1 · ค.ศ. 1353' : `ขึ้นฤดู${E.SEASONS[(S.q + 1) % 4]}`}
+            ${S.stats.over ? 'ดูบทสรุปพงศาวดาร' : willHit1353 ? 'เปิดม้วนสรุปศักราช ค.ศ. 1353' : `ขึ้นฤดู${E.SEASONS[(S.q + 1) % 4]}`}
           </button>
         </div>
       </div>
@@ -395,7 +395,7 @@ function buildFeedbackSummary(S, bundle) {
         ? 'ชนะศึกตัดสิน 1353'
         : `พ่ายศึก 1353 (เมืองขึ้นฝ่าย${E.FACTION_NAMES[S.diplomacy.lord] || S.diplomacy.lord})`;
   return [
-    `แผ่นดินไร้นาย · บทที่ 1 (ค.ศ. 1351–1353) · ${rankTitle(S.player?.rank)} ${S.player?.name} แห่ง${S.home?.name}`,
+    `แผ่นดินไร้นาย (ค.ศ. 1351–1353) · ${rankTitle(S.player?.rank)} ${S.player?.name} แห่ง${S.home?.name}`,
     `ฐานะ: ${tierLabel} · จุดยืน: ${stanceTh} · ผลศึก 1353: ${closeResult}`,
     `ประชากร ${N(E.people(S))} คน · ทหาร ${N(S.home.men)} คน · หมู่บ้านใต้ธง ${S.local.villages.filter(v => v.in).length}/5`,
     `ฉายา: ${titleNames}`,
@@ -503,9 +503,9 @@ function renderEndingModal(app) {
               : ''
           }
           <div class="frontier-box finale-wait-box">
-            <h3>จบบทที่ 1: ปฐมบทลุ่มน้ำหวย (ค.ศ. 1351–1353)</h3>
+            <h3>สิ้นสุดช่วงตั้งตัว · ลุ่มน้ำหวย (ค.ศ. 1351–1353)</h3>
             <p>เรื่องราวและตราเกียรติยศของท่านถูกจารึกไว้ในหอจารึกแล้ว (ตราความสำเร็จ ${compSum.achUnlocked}/${compSum.achTotal} · ขุนศึก ${compSum.warlordDiscovered}/${compSum.warlordTotal})</p>
-            <p>บทที่ 2: ขุนศึกครองเมือง (ค.ศ. 1354+) และศึกชิงแผ่นดินกับเหล่าขุนศึกใหญ่กำลังจัดเตรียม — กดดูทำเนียบขุนศึกหรือคัดลอกสรุปผลส่งฟีดแบ็กได้ด้านล่าง</p>
+            <p>ยุคถัดไป: ขุนศึกชิงหัวเมือง (ค.ศ. 1354+) และมหาศึกชิงแผ่นดินกับเหล่าขั้วอำนาจใหญ่กำลังจัดเตรียม — กดดูทำเนียบขุนศึกหรือคัดลอกสรุปผลส่งฟีดแบ็กได้ด้านล่าง</p>
           </div>
           <h3>พงศาวดาร</h3>
           ${renderChronicleHtml(S, app.bundle)}
