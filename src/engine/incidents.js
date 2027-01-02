@@ -48,14 +48,14 @@ export const INCIDENT_DEFS = Object.freeze({
     title: 'พ่อค้าหนีศึกเปิดเส้นทางแลกเปลี่ยนรอบลุ่มน้ำหวย',
     condition: () => true,
     apply(S) {
-      S.home.silver += 25;
+      S.home.silver += 15;
       const text =
         'พ่อค้าคาราวานที่หนีไฟสงครามจากเมืองเหาโจวแวะมาเปิดตลาดแลกเปลี่ยนหน้าด่าน พร้อมนำข่าวจาก 5 หมู่บ้านใกล้เคียง (ไป๋หลิ่ว หวงถู่ ตลาดสี่แยก ท่าข้าม และป้อมตระกูลเมิ่ง) ที่ต่างกำลังมองหาผู้นำที่พึ่งพาได้';
       const bullets = [
-        { kind: 'good', text: 'เก็บค่าคุ้มกันตลาดและค่าผ่านทางได้ +25 ตำลึง' },
+        { kind: 'good', text: 'เก็บค่าคุ้มกันตลาดและค่าผ่านทางได้ +15 ตำลึง' },
         { kind: 'good', text: 'เปิดทางเชื่อมกับ 5 หมู่บ้านรอบข้างในแท็บ "ทัพ → หมู่บ้าน" เพื่อชวนเข้าร่วมหรือเข้ายึด' },
       ];
-      addLog(S, 'choice', { text: 'พ่อค้าหนีศึกผ่านด่าน เก็บค่าผ่านทาง +25 ตำลึง และเปิดข่าวสาร 5 หมู่บ้านรอบลุ่มน้ำ' });
+      addLog(S, 'choice', { text: 'พ่อค้าหนีศึกผ่านด่าน เก็บค่าผ่านทาง +15 ตำลึง และเปิดข่าวสาร 5 หมู่บ้านรอบลุ่มน้ำ' });
       return { text, bullets };
     },
   },
@@ -69,13 +69,13 @@ export const INCIDENT_DEFS = Object.freeze({
     condition: () => true,
     apply(S) {
       if (S.home.tents > 0) {
-        const loss = Math.max(8, Math.min(45, R(S.home.tents * 0.08)));
+        const loss = Math.max(5, Math.min(25, R(S.home.tents * 0.05)));
         const actual = Math.min(S.home.civ, loss);
         S.home.civ = Math.max(0, S.home.civ - actual);
         S.home.hands = Math.max(0, S.home.hands - R(actual * 0.45));
         S.home.tents = Math.max(0, S.home.tents - actual);
         S.stats.dead += actual;
-        S.home.heart = cut(S.home.heart - 5, 0, 100);
+        S.home.heart = cut(S.home.heart - 3, 0, 100);
         trimJobs(S);
         addLog(S, 'choice', { text: `ไข้ป่าระบาดในเพิงฟาง เสียราษฎร ${actual} คน` });
         return {
@@ -107,16 +107,16 @@ export const INCIDENT_DEFS = Object.freeze({
     title: 'ลมหนาวจากเหนือพัดกระหน่ำลุ่มน้ำหวยเร็วกว่าทุกปี',
     condition: () => true,
     apply(S) {
-      S.world.modifiers.firewoodMult = 1.15;
+      S.world.modifiers.firewoodMult = 1.07;
       S.world.modifiers.firewoodMultUntil = 7;
       const beforeFoes = S.local.foes || 0;
       const reducedFoes = beforeFoes > 0 ? R(beforeFoes * 0.3) : 0;
       S.local.foes = Math.max(0, beforeFoes - reducedFoes);
-      addLog(S, 'choice', { text: 'ลมหนาวจัดปลายปี 1352 ต้องใช้ฟืนเพิ่ม 15% แต่โจรบนเขาแตกกระเจิงลงบางส่วน' });
+      addLog(S, 'choice', { text: 'ลมหนาวจัดปลายปี 1352 ต้องใช้ฟืนเพิ่ม 7% แต่โจรบนเขาแตกกระเจิงลงบางส่วน' });
       return {
         text: 'เกล็ดหิมะโปรยลงมาตั้งแต่ต้นเดือนสิบ ลมเหนือหนาวเหน็บกว่าปีก่อนมาก ชาวบ้านต้องสุมฟืนเพิ่มเพื่อผ่านฤดูหนาวนี้ แต่กองโจรบนเขาก็หนาวจนแตกกระเจิงไปส่วนหนึ่งเช่นกัน',
         bullets: [
-          { kind: 'warn', text: 'ฤดูหนาวนี้ต้องใช้ฟืนเพิ่มขึ้น +15% จากปกติ (อัปเดตในตัวเลขคาดการณ์แล้ว)' },
+          { kind: 'warn', text: 'ฤดูหนาวนี้ต้องใช้ฟืนเพิ่มขึ้น +7% จากปกติ (อัปเดตในตัวเลขคาดการณ์แล้ว)' },
           reducedFoes > 0
             ? { kind: 'good', text: `โจรที่ซุ่มตามเขาหนาวจนแตกหนีไปราว ${N(reducedFoes)} คน` }
             : { kind: 'good', text: 'กองโจรตามสันเขาชะงักการเคลื่อนไหวตลอดหน้าหนาวนี้' },
@@ -134,14 +134,14 @@ export const INCIDENT_DEFS = Object.freeze({
     condition: () => true,
     apply(S) {
       const hasUncovered = uncoveredLand(S) > 0;
-      const mult = hasUncovered ? 0.85 : 0.93;
-      const dropPct = hasUncovered ? 15 : 7;
+      const mult = hasUncovered ? 0.93 : 0.96;
+      const dropPct = hasUncovered ? 7 : 4;
       S.world.modifiers.locustMult = mult;
       S.world.modifiers.locustMultUntil = 9;
       addLog(S, 'choice', { text: `ฝูงตั๊กแตนลงนาฤดูร้อน 1353 ผลผลิตข้าวฤดูนี้ลดลง ${dropPct}%` });
       return {
         text: hasUncovered
-          ? 'ฝูงตั๊กแตนจากที่ราบลุ่มเหนือพัดผ่านลงมากัดกินต้นข้าว ชาวบ้านช่วยกันตีเกราะเคาะไม้ไล่ แต่นานอกแนวคลองยังเสียหายหนัก'
+          ? 'ฝูงตั๊กแตนจากที่ราบลุ่มเหนือพัดผ่านลงมากัดกินต้นข้าว ชาวบ้านช่วยกันตีเกราะเคาะไม้ไล่ แต่นานอกแนวคลองยังเสียหายบางส่วน'
           : 'ฝูงตั๊กแตนบินข้ามท้องฟ้าจนมืดมิด แต่เพราะท่านลอกคลองชลประทานไว้ครอบคลุมจึงระบายน้ำขังช่วยไล่แมลง ลดความเสียหายลงได้กว่าครึ่ง',
         bullets: [
           { kind: hasUncovered ? 'bad' : 'warn', text: `ผลผลิตข้าวเฉพาะฤดูร้อนนี้ลดลง -${dropPct}% (สะท้อนในตัวเลขคาดการณ์ทันที)` },
@@ -218,11 +218,13 @@ export function enqueueSeasonIncidents(S) {
     S.local.firedIncidents[def.id] = t;
     const res = def.apply(S) || {};
     const speakerSeed = ((S.seed * 41) ^ (t * 23) ^ hashString(def.id)) & 0x7fffffff;
+    // INV-PACING-1: หากฤดูนี้มี World Event Modal เด้งแล้ว ให้ส่งผล Incident ทันทีแล้วเข้าม้วนข่าวแทนการเด้งซ้อน 2 จอ
+    const modalSlotTaken = Boolean(S.events?.activeModal);
     const instance = {
       instanceId: `${def.id}@${t}`,
       id: def.id,
       seasonT: t,
-      shown: false,
+      shown: modalSlotTaken,
       title: res.title || def.title,
       text: res.text || '',
       picture: def.picture,
@@ -232,7 +234,18 @@ export function enqueueSeasonIncidents(S) {
         ? res.bullets.map(b => ({ kind: b.kind || 'warn', text: String(b.text || '') }))
         : [],
     };
-    S.local.incidentQueue.push(instance);
+    if (modalSlotTaken) {
+      S.local.pendingWorldDispatches ||= [];
+      S.local.pendingWorldDispatches.push({
+        id: def.id,
+        y: S.year,
+        m: 0,
+        title: instance.title,
+        text: instance.text,
+      });
+    } else {
+      S.local.incidentQueue.push(instance);
+    }
     triggered.push(instance);
   }
   return triggered;

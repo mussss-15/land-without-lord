@@ -1,7 +1,7 @@
 // แกนเศรษฐกิจและคำสั่งบริหารพื้นฐาน (ไม่แตะ DOM/window ใช้ได้ทั้ง Node และเบราว์เซอร์)
 // ใช้ months() ตัวเดียวกับทั้งการคาดการณ์บนแถบบน ปฏิทิน 12 เดือน และคิดผลจริงตอนปิดฤดู
 
-import { BUILDINGS, C, EVENT_MODIFIERS, FORT, LOAD, UNIT_BRANCH_IDS, WORDS } from './config.js';
+import { BUILDINGS, C, EVENT_MODIFIERS, FORT, LOAD, UNIT_BRANCHES, UNIT_BRANCH_IDS, WORDS } from './config.js';
 import {
   addPlayerXp,
   playerBuildMultiplier,
@@ -31,6 +31,62 @@ export function activeLocustMult(S) {
     return m.locustMult;
   }
   return 1;
+}
+
+// คืนรหัสยูนิตใน game-kit/js/war.js ตามสายและขั้นฐานที่มั่น (INV-WAR-2: เดโม่ตัน t3 เท่านั้น)
+export function branchTierUnit(S, branch = 'spear') {
+  const b = UNIT_BRANCH_IDS.includes(branch) ? branch : 'spear';
+  const hasArms = (S?.home?.arms || 0) >= (S?.home?.men || 0) * 0.6;
+  const hasBarracks = Boolean(S?.home?.built?.barracks);
+  const hasSmith = Boolean(S?.home?.built?.smith);
+  const tier = S?.tier || 1;
+  const year = S?.year || 1351;
+
+  if (b === 'spear') {
+    if (!hasArms) return 'fork';
+    return hasBarracks ? 'spear' : 'bamboo';
+  }
+  if (b === 'sword') {
+    // INV-WAR-2: ห้ามข้ามไปใช้ 'sword' (t4) — ใช้ 'rattan' (t3)
+    if (!hasArms) return 'cleaver';
+    return hasBarracks ? 'rattan' : 'militia';
+  }
+  if (b === 'ranged') {
+    if (tier >= 3 && hasBarracks) return 'archer';
+    return hasBarracks ? 'hunter' : 'sling';
+  }
+  // b === 'cav'
+  if (tier >= 3 && hasBarracks) return 'light';
+  if (year >= 1352 && hasSmith) return 'scout';
+  return 'donkey';
+}
+
+export function branchTierName(S, branch = 'spear') {
+  const b = UNIT_BRANCH_IDS.includes(branch) ? branch : 'spear';
+  const unitId = branchTierUnit(S, b);
+  return UNIT_BRANCHES[b]?.tierNames?.[unitId] || unitId;
+}
+
+export function branchExtraSilver(S, branch = 'spear') {
+  if (branch !== 'cav') return 0;
+  return (S?.year || 1351) === 1351 ? UNIT_BRANCHES.cav.extraSilverY1 : UNIT_BRANCHES.cav.extraSilver;
+}
+
+export function branchIronCost(S, branch = 'spear') {
+  if (branch !== 'sword') return 0;
+  return S?.home?.built?.smith ? UNIT_BRANCHES.sword.ironPerManWithSmith : 0;
+}
+
+// คำนวณจำนวนกองม้าสูงสุดที่เพิ่มได้โดยไม่เกิน 25% ของทหารทั้งหมด (curCav + k <= floor((curMen + k) * 0.25))
+export function cavAddMax(S) {
+  const units = S?.home?.units || { spear: S?.home?.men || 0, sword: 0, ranged: 0, cav: 0 };
+  const curCav = Math.max(0, R(units.cav || 0));
+  const curMen = Math.max(0, R(S?.home?.men || 0));
+  let k = Math.max(0, Math.floor((curMen - 4 * curCav) / 3));
+  while (k > 0 && curCav + k > Math.floor((curMen + k) * UNIT_BRANCHES.cav.maxShare)) {
+    k--;
+  }
+  return k;
 }
 
 // รักษา invariant: sum(S.home.units) === Math.round(S.home.men) เสมอ
@@ -477,16 +533,41 @@ export function trade(S, k, n, sell = false) {
   return '';
 }
 
-export function recruitMax(S) {
-  return Math.max(0, Math.min(S.home.hands, Math.floor(people(S) * C.recruitCap) - S.home.men));
+export function recruitMax(S, branch = 'spear') {
+  const b = UNIT_BRANCH_IDS.includes(branch) ? branch : 'spear';
+  let cap = Math.max(0, Math.min(S.home.hands, Math.floor(people(S) * C.recruitCap) - S.home.men));
+  const extraSilver = branchExtraSilver(S, b);
+  if (extraSilver > 0) {
+    cap = Math.min(cap, Math.floor(S.home.silver / extraSilver));
+  }
+  const ironCost = branchIronCost(S, b);
+  if (ironCost > 0) {
+    cap = Math.min(cap, Math.floor(S.home.iron / ironCost));
+  }
+  if (b === 'cav') {
+    cap = Math.min(cap, cavAddMax(S));
+  }
+  return Math.max(0, cap);
 }
 
-export function recruit(S, n) {
+export function recruit(S, n, branch = 'spear') {
+  const b = UNIT_BRANCH_IDS.includes(branch) ? branch : 'spear';
   n = R(n);
-  if (n < 1 || n > recruitMax(S)) return 'เกณฑ์ได้ไม่เกิน 15% ของคนทั้งหมด';
+  if (n < 1) return 'ใส่จำนวนก่อน';
+  const baseCap = Math.max(0, Math.min(S.home.hands, Math.floor(people(S) * C.recruitCap) - S.home.men));
+  if (n > baseCap) return 'เกณฑ์ได้ไม่เกิน 15% ของคนทั้งหมด';
+  if (b === 'cav' && n > cavAddMax(S)) return 'กองม้าต้องไม่เกิน 25% ของทหารทั้งหมด';
+  const extraSilver = branchExtraSilver(S, b) * n;
+  if (extraSilver > S.home.silver) return 'เงินค่าม้าและอานไม่พอ';
+  const ironCost = branchIronCost(S, b) * n;
+  if (ironCost > S.home.iron) return 'เหล็กในคลังไม่พอตีดาบ';
   const e = payOrder(S);
   if (e) return e;
+  syncUnitsToMen(S);
+  S.home.silver -= extraSilver;
+  S.home.iron -= ironCost;
   S.home.men += n;
+  S.home.units[b] = (S.home.units[b] || 0) + n;
   syncUnitsToMen(S);
   S.home.civ -= n;
   S.home.hands -= n;
@@ -565,25 +646,37 @@ export function ask(S) {
   return '';
 }
 
-export function hireMax(S) {
+export function hireMax(S, branch = 'sword') {
   if (S.year < 1352) return 0;
-  return Math.max(0, Math.min(FORT.hireMax, Math.floor(S.home.silver / FORT.hire)));
+  const b = UNIT_BRANCH_IDS.includes(branch) ? branch : 'sword';
+  const unitSilver = FORT.hire + branchExtraSilver(S, b);
+  let cap = Math.max(0, Math.min(FORT.hireMax, Math.floor(S.home.silver / unitSilver)));
+  if (b === 'cav') {
+    cap = Math.min(cap, cavAddMax(S));
+  }
+  return Math.max(0, cap);
 }
 
-export function hire(S, n) {
+export function hire(S, n, branch = 'sword') {
   if (S.year < 1352) return 'ยังไม่มีทหารแตกทัพให้จ้าง';
-  const count = R(Math.min(n, FORT.hireMax, S.home.silver / FORT.hire));
+  const b = UNIT_BRANCH_IDS.includes(branch) ? branch : 'sword';
+  const unitSilver = FORT.hire + branchExtraSilver(S, b);
+  const maxAllowed = hireMax(S, b);
+  if (b === 'cav' && cavAddMax(S) < FORT.hireMin) return 'กองม้าต้องไม่เกิน 25% ของทหารทั้งหมด';
+  const count = R(Math.min(n, maxAllowed));
   if (count < FORT.hireMin) return 'จ้างอย่างน้อย 5 คนหรือเงินไม่พอ';
   const e = payOrder(S);
   if (e) return e;
+  syncUnitsToMen(S);
   const oldMen = S.home.men;
-  S.home.silver -= count * FORT.hire;
+  S.home.silver -= count * unitSilver;
   S.home.men += count;
+  S.home.units[b] = (S.home.units[b] || 0) + count;
   syncUnitsToMen(S);
   S.home.arms += count;
   // ทหารแตกทัพมีพื้นฐานการฝึก 0.5 เฉลี่ยรวมเข้าหน่วยเดิม (ไม่สืบทอด vet=2 ฟรี)
   S.home.vet = (S.home.vet * oldMen + 0.5 * count) / Math.max(1, S.home.men);
-  addLog(S, 'hired', { n: count });
+  addLog(S, 'hired', { n: count, branch: b });
   return '';
 }
 

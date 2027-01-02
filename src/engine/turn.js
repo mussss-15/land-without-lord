@@ -55,6 +55,7 @@ export function startSeason(S, opts = {}) {
 
   const t = seasonIndex(S);
   const legacySliders = Boolean(opts.legacySliders);
+  if (legacySliders) S.local.legacySliders = true;
 
   // 1. ตั้งค่ารายปี (เฉพาะใบไม้ผลิ q === 0)
   if (S.q === 0) {

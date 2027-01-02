@@ -1720,11 +1720,11 @@ test('Sprint 1: Dual-Track Missions show m-build-fort in Year 1352 even when ran
   const silverBefore = S.home.silver;
   const c1 = EngineAPI.claimMission(S, 'm-rally-villages');
   assert.equal(c1.ok, true);
-  assert.equal(S.home.silver, silverBefore + 35);
+  assert.equal(S.home.silver, silverBefore + 20);
   const c2 = EngineAPI.claimMission(S, 'm-rally-villages');
   assert.equal(c2.ok, false);
   assert.equal(c2.idempotent, true);
-  assert.equal(S.home.silver, silverBefore + 35);
+  assert.equal(S.home.silver, silverBefore + 20);
 });
 
 test('Sprint 1: Incident modifiers firewoodMult (t=7) and locustMult (t=9) match forecast() vs resolveSeasonEconomy() and expire next season', () => {
@@ -1738,7 +1738,7 @@ test('Sprint 1: Incident modifiers firewoodMult (t=7) and locustMult (t=9) match
   W.local.foes = 100;
   EngineAPI.startSeason(W);
 
-  assert.equal(W.world.modifiers.firewoodMult, 1.15);
+  assert.equal(W.world.modifiers.firewoodMult, 1.07);
   assert.equal(W.world.modifiers.firewoodMultUntil, 7);
   assert.equal(W.local.foes, 70, 'Blizzard reduces foes by 30%');
   assert.equal(EngineAPI.getPendingIncident(W)?.id, 'inc-bitter-blizzard');
@@ -1747,7 +1747,7 @@ test('Sprint 1: Incident modifiers firewoodMult (t=7) and locustMult (t=9) match
   const woodBefore = W.home.wood;
   const repW = resolveSeasonEconomy(W);
   assert.equal(Math.round(W.home.wood - woodBefore), fW.wood, 'forecast wood delta must match actual blizzard firewood consumption');
-  assert.equal(repW.fire, Math.round(EngineAPI.people(W) * C.firewood * 1.15));
+  assert.equal(repW.fire, Math.round(EngineAPI.people(W) * C.firewood * 1.07));
 
   W.year = 1353; W.q = 0; W.done = 8;
   EngineAPI.startSeason(W);
@@ -1760,7 +1760,7 @@ test('Sprint 1: Incident modifiers firewoodMult (t=7) and locustMult (t=9) match
   L.home.dry = false;
   L.home.built.canal = 1;
   EngineAPI.startSeason(L);
-  assert.equal(L.world.modifiers.locustMult, 0.93);
+  assert.equal(L.world.modifiers.locustMult, 0.96);
   const expectedCrop = EngineAPI.crop(L, 1);
   const repL = resolveSeasonEconomy(L);
   assert.equal(repL.harvest, expectedCrop);
@@ -1800,6 +1800,141 @@ test('Sprint 1: minModalTier scales World Events to World Dispatches when S.tier
   EngineAPI.finishActiveBattle(S, { win: true, us: [], foe: [], captured: 10 }, { warEngine: WarEngine });
   assert.equal(EngineAPI.titles(S).includes('independent-fort'), true, 'Winning stand-alone fort must grant independent-fort title');
 });
+
+test('Sprint 2: INV-WAR-2 4-branch tiers, cav 25% cap, extra silver, sword smith iron, and scout intel', () => {
+  const S = createInitialState(61);
+  // Year 1351 without arms/smith/barracks -> t1 units
+  assert.equal(EngineAPI.branchTierUnit(S, 'spear'), 'fork');
+  assert.equal(EngineAPI.branchTierUnit(S, 'sword'), 'cleaver');
+  assert.equal(EngineAPI.branchTierUnit(S, 'ranged'), 'sling');
+  assert.equal(EngineAPI.branchTierUnit(S, 'cav'), 'donkey');
+  assert.equal(EngineAPI.hasScoutIntel(S), false);
+
+  // Recruit cav in Y1 -> +2 silver/man & <= 25% cap
+  S.home.silver = 200;
+  const cavMaxY1 = EngineAPI.cavAddMax(S);
+  assert.equal(cavMaxY1, 10, 'With 30 men and 0 cav, adding 10 cav hits exact 10/40 = 25%');
+  assert.notEqual(EngineAPI.recruit(S, 11, 'cav'), '', 'Exceeding 25% cav cap must fail');
+  const silverBefore = S.home.silver;
+  assert.equal(EngineAPI.recruit(S, 6, 'cav'), '');
+  assert.equal(S.home.units.cav, 6);
+  assert.equal(S.home.silver, silverBefore - 12);
+  assert.equal(S.home.units.spear + S.home.units.sword + S.home.units.ranged + S.home.units.cav, S.home.men);
+
+  // Year 1352 + smith + arms -> bamboo / militia / sling / scout (and scout intel active!)
+  S.year = 1352;
+  S.home.built.smith = 1;
+  S.home.arms = S.home.men;
+  assert.equal(EngineAPI.branchTierUnit(S, 'spear'), 'bamboo');
+  assert.equal(EngineAPI.branchTierUnit(S, 'sword'), 'militia');
+  assert.equal(EngineAPI.branchTierUnit(S, 'cav'), 'scout');
+  assert.equal(EngineAPI.hasScoutIntel(S), true, 'cav >= 5 at scout tier must activate scout intel');
+
+  // Recruiting sword with smith deducts 1 iron/man
+  S.home.orders = 3;
+  const ironBefore = S.home.iron;
+  assert.equal(EngineAPI.recruit(S, 8, 'sword'), '');
+  assert.equal(S.home.iron, ironBefore - 8);
+  assert.equal(S.home.units.sword, 8);
+
+  // Barracks at tier 2 -> spear / rattan (NEVER sword t4!) / hunter / scout
+  S.home.built.barracks = 1;
+  S.tier = 2;
+  S.home.arms = S.home.men;
+  assert.equal(EngineAPI.branchTierUnit(S, 'spear'), 'spear');
+  assert.equal(EngineAPI.branchTierUnit(S, 'sword'), 'rattan', 'INV-WAR-2: sword branch t3 MUST be rattan, never sword t4');
+  assert.equal(EngineAPI.branchTierUnit(S, 'ranged'), 'hunter');
+  assert.equal(EngineAPI.branchTierUnit(S, 'cav'), 'scout');
+
+  // Tier 3 + barracks -> archer & light unlocked
+  S.tier = 3;
+  assert.equal(EngineAPI.branchTierUnit(S, 'ranged'), 'archer');
+  assert.equal(EngineAPI.branchTierUnit(S, 'cav'), 'light');
+});
+
+test('Sprint 2: INV-WAR-1 (<=1 melee squad/lane across all presets) & INV-WAR-3 (sliceUnitsForBattle + exact branch casualty deduction)', () => {
+  const S = createInitialState(62);
+  S.year = 1352;
+  S.tier = 2;
+  S.home.built.smith = 1;
+  S.home.built.barracks = 1;
+  S.home.men = 120;
+  S.home.arms = 120;
+  S.home.units = { spear: 45, sword: 30, ranged: 25, cav: 20 };
+
+  // INV-WAR-3: sliceUnitsForBattle for 70 men (excluding 50 village guards) must sum to 70 and never exceed pool
+  const sliced = EngineAPI.sliceUnitsForBattle(S.home.units, 70);
+  const sumSliced = sliced.spear + sliced.sword + sliced.ranged + sliced.cav;
+  assert.equal(sumSliced, 70);
+  assert.ok(sliced.spear <= S.home.units.spear);
+  assert.ok(sliced.sword <= S.home.units.sword);
+  assert.ok(sliced.ranged <= S.home.units.ranged);
+  assert.ok(sliced.cav <= S.home.units.cav);
+
+  // INV-WAR-1: every preset produces <= 1 row:0 squad and <= 1 row:1 squad per lane
+  for (const preset of ['balanced', 'right-hammer', 'center-hold']) {
+    const form = EngineAPI.buildBattleFormation(S, 70, preset);
+    const squads = EngineAPI.army(S, form);
+    for (let l = 0; l < 3; l++) {
+      const frontCount = squads.filter(q => q[2] === l && q[3] === 0).length;
+      const backCount = squads.filter(q => q[2] === l && q[3] === 1).length;
+      assert.ok(frontCount <= 1, `INV-WAR-1 violated in preset ${preset} lane ${l}: ${frontCount} front squads`);
+      assert.ok(backCount <= 1, `Duplicate back squad in preset ${preset} lane ${l}: ${backCount}`);
+    }
+    const deployedTotal = squads.reduce((a, q) => a + q[1], 0);
+    assert.equal(deployedTotal, 70, `Preset ${preset} must deploy exact menAvail`);
+  }
+
+  // INV-WAR-3: deductUnitsFromBattleResult deducts exact deaths per branch from res.us
+  EngineAPI.deductUnitsFromBattleResult(S, [
+    { u: 'spear', dead: 5 },
+    { u: 'rattan', dead: 7 },
+    { u: 'hunter', dead: 3 },
+    { u: 'scout', dead: 4 },
+  ]);
+  assert.deepEqual(S.home.units, { spear: 40, sword: 23, ranged: 22, cav: 16 });
+  assert.equal(S.home.men, 101);
+});
+
+test('Sprint 2: Action 2 availableTricks and War.Engine.round execute rally/fire/feint/wrap/ambush cleanly to 6 rounds', () => {
+  const WarEngine = getWarEngine();
+  const S = createInitialState(63);
+  S.year = 1352;
+  S.q = 1; // summer (not winter/rain)
+  S.tier = 2;
+  S.home.built.smith = 1;
+  S.home.built.barracks = 1;
+  S.home.men = 100;
+  S.home.arms = 100;
+  S.home.units = { spear: 35, sword: 25, ranged: 20, cav: 20 };
+
+  for (const trickK of ['rally', 'fire', 'feint', 'wrap', 'ambush']) {
+    const spec = EngineAPI.createYear1BattleSpec(S, 'camp'); // forest has hide: 1 -> ambush available!
+    assert.equal(spec.know, true, 'scout cav >= 5 must grant spec.know = true even without campSeen');
+    const ab = EngineAPI.startBattleEngine(S, spec, WarEngine);
+    assert.equal(ab.engine.sq[0].filter(q => q.row === 0 && q.lane === 0).length <= 1, true);
+
+    // Run 2 rounds (Action 1)
+    ab.engine = WarEngine.round(ab.engine, ['hold', 'charge', 'charge'], null);
+    ab.engine = WarEngine.round(ab.engine, ['hold', 'charge', 'charge'], null);
+    if (ab.engine.over) continue;
+
+    const tricks = EngineAPI.availableTricks(S, ab);
+    const meta = tricks.list.find(t => t.k === trickK);
+    assert.ok(meta, `Trick ${trickK} must exist on forest battlefield with mixed army`);
+    assert.equal(meta.available, true, `Trick ${trickK} must be available`);
+
+    // Run Action 2 with trick + target lane through remaining rounds
+    ab.engine = WarEngine.round(ab.engine, ['charge', 'hold', 'shoot'], { k: trickK, lane: tricks.defaultLane });
+    assert.equal(ab.engine.used[trickK], 1, `Trick ${trickK} must be marked used in War.Engine`);
+    while (!ab.engine.over) {
+      ab.engine = WarEngine.round(ab.engine, ['hold', 'hold', 'hold'], null);
+    }
+    const res = WarEngine.result(ab.engine);
+    assert.ok(res && Array.isArray(res.us) && res.rounds <= 6);
+  }
+});
+
 
 
 

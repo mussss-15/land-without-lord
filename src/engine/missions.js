@@ -114,7 +114,7 @@ export const MISSION_DEFS = Object.freeze({
     track: 'career',
     title: 'รวมใจหมู่บ้านรอบลุ่มน้ำ (3/5 แห่ง)',
     desc: 'ส่งทหารคุ้มครอง แจกข้าว หรือเข้ายึดหมู่บ้านรอบข้างให้เข้าร่วมใต้ธงอย่างน้อย 3 แห่ง',
-    rewardText: 'เงิน +35 ตำลึง · ชื่อเสียง +6',
+    rewardText: 'เงิน +20 ตำลึง · ชื่อเสียง +6',
     isVisible(S) {
       if (S.year < 1352) return false;
       const joined = (S.local?.villages || []).filter(v => v.in).length;
@@ -129,9 +129,9 @@ export const MISSION_DEFS = Object.freeze({
       return (S.local?.villages || []).filter(v => v.in).length >= 3;
     },
     grant(S) {
-      S.home.silver += 35;
+      S.home.silver += 20;
       S.home.fame = cut(S.home.fame + 6, 0, 100);
-      addLog(S, 'choice', { text: 'สำเร็จภารกิจ "รวมใจหมู่บ้านรอบลุ่มน้ำ" ได้เงิน +35 ตำลึง และชื่อเสียง +6' });
+      addLog(S, 'choice', { text: 'สำเร็จภารกิจ "รวมใจหมู่บ้านรอบลุ่มน้ำ" ได้เงิน +20 ตำลึง และชื่อเสียง +6' });
     },
   },
 });

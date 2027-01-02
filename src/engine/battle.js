@@ -1,7 +1,17 @@
 // เตรียมกองทัพเข้า War.Engine, คำนวณผลศึกทุกแบบ (ปี 1 และ ปี 2-3), และศึกปิดองก์ 1 (ไม่แตะ DOM/window)
 
-import { C, FACTION_NAMES, FORT, ROLE_BASE_STATS, SEASON_KEYS } from './config.js';
-import { addLog, cut, deductUnitsProportional, payOrder, people, R, syncUnitsToMen, trimJobs } from './economy.js';
+import { C, FACTION_NAMES, FORT, ROLE_BASE_STATS, SEASON_KEYS, UNIT_BRANCH_IDS } from './config.js';
+import {
+  addLog,
+  branchTierUnit,
+  cut,
+  deductUnitsProportional,
+  payOrder,
+  people,
+  R,
+  syncUnitsToMen,
+  trimJobs,
+} from './economy.js';
 import { addPlayerXp, maybeGainBattleScar, recordMilestone, setPlayerStance } from './player.js';
 import { mulberry32, r01 } from './rng.js';
 import {
@@ -15,15 +25,329 @@ import {
   villageName,
 } from './villages.js';
 
-export function frontUnit(S) {
-  if (S.home.arms >= S.home.men * 0.6) {
-    return S.home.built.barracks ? 'spear' : 'bamboo';
+const SPEAR_UNIT_IDS = new Set(['hoe', 'fork', 'bamboo', 'spear', 'shieldspear', 'pike', 'royalpike']);
+const SWORD_UNIT_IDS = new Set([
+  'cleaver',
+  'militia',
+  'rattan',
+  'sword',
+  'axe',
+  'guandao',
+  'dragon',
+  'flag',
+  'monk',
+  'exbandit',
+  'twin',
+  'drum',
+  'medic',
+  'redscarf',
+  'shadow',
+]);
+const RANGED_UNIT_IDS = new Set(['sling', 'hunter', 'archer', 'xbow', 'repeater', 'gun', 'greatbow', 'bomb']);
+const CAV_UNIT_IDS = new Set(['donkey', 'scout', 'light', 'lancer', 'horsebow', 'iron', 'goldhorse']);
+const HIDE_FIELDS = new Set(['forest', 'bamboo', 'pass', 'night']);
+
+export function unitIdToBranch(u) {
+  if (SPEAR_UNIT_IDS.has(u)) return 'spear';
+  if (SWORD_UNIT_IDS.has(u)) return 'sword';
+  if (RANGED_UNIT_IDS.has(u)) return 'ranged';
+  if (CAV_UNIT_IDS.has(u)) return 'cav';
+  return 'spear';
+}
+
+export function resolveBranchUnitId(S, branch = 'spear') {
+  return branchTierUnit(S, branch);
+}
+
+// โบนัสสอดแนมของกองม้าลาดตระเวน/ม้าเบา (cav >= 5 และขั้น scout/light -> know = true)
+export function hasScoutIntel(S) {
+  const cavCount = S?.home?.units?.cav || 0;
+  if (cavCount < 5) return false;
+  const u = branchTierUnit(S, 'cav');
+  return u === 'scout' || u === 'light';
+}
+
+// แบ่งกำลัง 4 สายตามสัดส่วนให้ตรงกับยอดทหารที่ลงศึกจริง (INV-WAR-3: ไม่นับซ้ำทหารเฝ้าหมู่บ้าน)
+export function sliceUnitsForBattle(units, menAvail) {
+  const target = Math.max(0, R(menAvail || 0));
+  const src = {
+    spear: Math.max(0, R(units?.spear || 0)),
+    sword: Math.max(0, R(units?.sword || 0)),
+    ranged: Math.max(0, R(units?.ranged || 0)),
+    cav: Math.max(0, R(units?.cav || 0)),
+  };
+  const total = src.spear + src.sword + src.ranged + src.cav;
+  if (target <= 0) return { spear: 0, sword: 0, ranged: 0, cav: 0 };
+  if (total <= 0) return { spear: target, sword: 0, ranged: 0, cav: 0 };
+  if (target >= total) {
+    // กรณีมีกองหนุนพันธมิตรเสริม (เช่น helpMen ในศึก 1353) เติมส่วนเพิ่มลงพลหอก
+    return {
+      spear: src.spear + (target - total),
+      sword: src.sword,
+      ranged: src.ranged,
+      cav: src.cav,
+    };
   }
-  return 'fork';
+
+  const out = { spear: 0, sword: 0, ranged: 0, cav: 0 };
+  const fracs = [];
+  let sum = 0;
+  for (const k of UNIT_BRANCH_IDS) {
+    const exact = (src[k] * target) / total;
+    const base = Math.min(src[k], Math.floor(exact));
+    out[k] = base;
+    sum += base;
+    fracs.push({ k, frac: exact - base });
+  }
+  fracs.sort((a, b) => b.frac - a.frac);
+  let rem = target - sum;
+  for (const item of fracs) {
+    if (rem <= 0) break;
+    if (out[item.k] < src[item.k]) {
+      out[item.k] += 1;
+      rem -= 1;
+    }
+  }
+  return out;
+}
+
+// หักทหารตายจากศึกตรงตามสายยูนิตของกองที่เสียชีวิตจริง (INV-WAR-3)
+export function deductUnitsFromBattleResult(S, resUs = []) {
+  if (!S?.home) return 0;
+  const units = syncUnitsToMen(S);
+  const deadByBranch = { spear: 0, sword: 0, ranged: 0, cav: 0 };
+  let totalDead = 0;
+  for (const q of resUs || []) {
+    const d = Math.max(0, R(q?.dead || 0));
+    if (d <= 0) continue;
+    totalDead += d;
+    const b = unitIdToBranch(q.u);
+    deadByBranch[b] += d;
+  }
+  if (totalDead <= 0) return 0;
+
+  let overflow = 0;
+  for (const b of UNIT_BRANCH_IDS) {
+    const d = deadByBranch[b];
+    if (d <= units[b]) {
+      units[b] -= d;
+    } else {
+      overflow += d - units[b];
+      units[b] = 0;
+    }
+  }
+  // เผื่อกรณีกองหนุนพันธมิตรเสียชีวิตหรือปัดเศษเกินยอดของสายนั้น
+  while (overflow > 0) {
+    let best = null;
+    for (const b of UNIT_BRANCH_IDS) {
+      if (units[b] > 0 && (!best || units[b] > units[best])) best = b;
+    }
+    if (!best) break;
+    units[best] -= 1;
+    overflow -= 1;
+  }
+
+  S.home.men = UNIT_BRANCH_IDS.reduce((acc, k) => acc + units[k], 0);
+  S.home.arms = Math.min(S.home.arms, S.home.men);
+  syncUnitsToMen(S);
+  return totalDead;
+}
+
+function splitWeighted(total, weights) {
+  const n = Math.max(0, R(total));
+  if (n <= 0) return [0, 0, 0];
+  const sumW = weights.reduce((a, b) => a + b, 0) || 1;
+  const raw = weights.map(w => (n * w) / sumW);
+  const out = raw.map(x => Math.floor(x));
+  let rem = n - out.reduce((a, b) => a + b, 0);
+  const idx = [0, 1, 2].sort((a, b) => (raw[b] - out[b]) - (raw[a] - out[a]));
+  for (const i of idx) {
+    if (rem <= 0) break;
+    out[i] += 1;
+    rem -= 1;
+  }
+  return out;
+}
+
+// จัดทัพ 3 แนวแบบ 1 Front Branch + 1 Ranged ต่อแนว (INV-WAR-1)
+export function buildBattleFormation(S, menAvail, preset = 'balanced') {
+  const total = Math.max(0, R(menAvail || 0));
+  const u = sliceUnitsForBattle(S?.home?.units, total);
+  const rangedTotal = u.ranged;
+  const meleeActive = ['spear', 'sword', 'cav'].filter(b => u[b] > 0);
+
+  let laneBranch = ['spear', 'spear', 'spear'];
+  let laneMen = [0, 0, 0];
+  let laneRanged = splitLanes(rangedTotal);
+  let ord = ['hold', 'hold', 'hold'];
+
+  if (preset === 'right-hammer') {
+    laneRanged = splitWeighted(rangedTotal, [0.2, 0.35, 0.45]);
+    ord = ['hold', 'hold', 'charge'];
+  } else if (preset === 'center-hold') {
+    laneRanged = splitWeighted(rangedTotal, [0.25, 0.5, 0.25]);
+    ord = ['hold', 'hold', 'hold'];
+  }
+
+  if (meleeActive.length === 1) {
+    const b = meleeActive[0];
+    laneBranch = [b, b, b];
+    if (preset === 'right-hammer') {
+      laneMen = splitWeighted(u[b], [0.25, 0.25, 0.5]);
+    } else if (preset === 'center-hold') {
+      laneMen = splitWeighted(u[b], [0.25, 0.5, 0.25]);
+    } else {
+      laneMen = splitLanes(u[b]);
+    }
+  } else if (meleeActive.length === 2) {
+    const [bA, bB] = meleeActive;
+    if (preset === 'right-hammer') {
+      // เน้นสายตีแรง (cav > sword > spear) ไว้ปีกขวา อีกสายตรึงซ้าย-กลาง
+      const hammer = meleeActive.includes('cav') ? 'cav' : meleeActive.includes('sword') ? 'sword' : bB;
+      const anvil = hammer === bA ? bB : bA;
+      const a0 = Math.floor(u[anvil] / 2);
+      const a1 = u[anvil] - a0;
+      laneBranch = [anvil, anvil, hammer];
+      laneMen = [a0, a1, u[hammer]];
+    } else if (preset === 'center-hold') {
+      // เน้นสายตั้งรับ (spear > sword > cav) ไว้กลางและซ้าย
+      const shield = meleeActive.includes('spear') ? 'spear' : meleeActive.includes('sword') ? 'sword' : bA;
+      const flank = shield === bA ? bB : bA;
+      const sCenter = Math.ceil(u[shield] * 0.6);
+      const sLeft = u[shield] - sCenter;
+      laneBranch = [shield, shield, flank];
+      laneMen = [sLeft, sCenter, u[flank]];
+    } else {
+      // balanced: สายที่คนเยอะกว่าแบ่ง 2 แนว อีกสายอยู่ 1 แนว (ม้าอยู่ขวา ดาบอยู่กลาง)
+      const big = u[bA] >= u[bB] ? bA : bB;
+      const small = big === bA ? bB : bA;
+      const half0 = Math.floor(u[big] / 2);
+      const half1 = u[big] - half0;
+      if (small === 'cav') {
+        laneBranch = [big, big, 'cav'];
+        laneMen = [half0, half1, u.cav];
+        ord = ['hold', 'hold', 'charge'];
+      } else {
+        laneBranch = [big, small, big];
+        laneMen = [half0, u[small], half1];
+      }
+    }
+  } else if (meleeActive.length === 3) {
+    if (preset === 'right-hammer') {
+      laneBranch = ['spear', 'sword', 'cav'];
+      laneMen = [u.spear, u.sword, u.cav];
+      ord = ['hold', 'hold', 'charge'];
+    } else if (preset === 'center-hold') {
+      laneBranch = ['sword', 'spear', 'cav'];
+      laneMen = [u.sword, u.spear, u.cav];
+      ord = ['hold', 'hold', 'hold'];
+    } else {
+      laneBranch = ['spear', 'sword', 'cav'];
+      laneMen = [u.spear, u.sword, u.cav];
+      ord = ['hold', 'charge', 'charge'];
+    }
+  }
+
+  const men = [0, 1, 2].map(l => laneMen[l] + laneRanged[l]);
+  return {
+    preset,
+    laneBranch,
+    laneMen,
+    laneRanged,
+    men,
+    ord,
+  };
+}
+
+// คำนวณกลศึกที่ใช้ได้ใน Action 2 (จำกัด 1 ครั้งต่อศึก + เลือกแนวเป้าหมายอัตโนมัติที่ศัตรูหนาสุด)
+export function availableTricks(S, ab) {
+  const eng = ab?.engine;
+  const liveUs = (eng?.sq?.[0] || []).filter(q => !q.out && q.men > 0);
+  const liveFoe = (eng?.sq?.[1] || []).filter(q => !q.out && q.men > 0);
+  const foeByLane = [0, 0, 0];
+  for (const q of liveFoe) {
+    if (q.lane >= 0 && q.lane <= 2) foeByLane[q.lane] += q.men;
+  }
+  let defaultLane = 1;
+  let bestFoe = -1;
+  for (const l of [1, 0, 2]) {
+    if (foeByLane[l] > bestFoe) {
+      bestFoe = foeByLane[l];
+      defaultLane = l;
+    }
+  }
+
+  const hasRanged = liveUs.some(q => unitIdToBranch(q.u) === 'ranged');
+  const hasCav = liveUs.some(q => unitIdToBranch(q.u) === 'cav');
+  const hasAnyUs = liveUs.length > 0;
+  const hasAnyFoe = liveFoe.length > 0;
+  const used = Boolean(ab?.trickUsed || Object.keys(eng?.used || {}).length > 0);
+  const season = ab?.season || eng?.season || SEASON_KEYS[S?.q || 0];
+  const isColdOrWet = season === 'winter' || Boolean(eng?.rain);
+  const canHide = HIDE_FIELDS.has(ab?.field || eng?.field);
+
+  const list = [
+    {
+      k: 'rally',
+      th: 'ปลุกใจ',
+      desc: 'ทั้งทัพใจสู้ +20 ทันที (ไม่ต้องเลือกแนว)',
+      needsLane: false,
+      available: !used && hasAnyUs,
+      reason: used ? 'ใช้กลศึกในศึกนี้แล้ว' : '',
+      warnCold: false,
+    },
+    {
+      k: 'fire',
+      th: 'ธนูไฟ',
+      desc: isColdOrWet
+        ? 'ยิงไฟใส่แนวศัตรู (หน้าหนาว/ฝนตก ไฟจะเบาลง)'
+        : 'ยิงไฟเผาแนวศัตรูที่เลือก (แรงมากในป่าและหมู่บ้าน)',
+      needsLane: true,
+      available: !used && hasRanged && hasAnyFoe,
+      reason: used ? 'ใช้กลศึกในศึกนี้แล้ว' : !hasRanged ? 'ต้องมีพลยิงเหลือรอด' : '',
+      warnCold: isColdOrWet,
+    },
+    {
+      k: 'feint',
+      th: 'แกล้งถอย',
+      desc: 'ดักตีแนวที่ศัตรูบุกเสียหายหนัก (ถ้าศัตรูไม่บุก แนวเราเสียขวัญ)',
+      needsLane: true,
+      available: !used && hasAnyUs && hasAnyFoe,
+      reason: used ? 'ใช้กลศึกในศึกนี้แล้ว' : '',
+      warnCold: false,
+    },
+    {
+      k: 'wrap',
+      th: 'ม้าโอบหลัง',
+      desc: 'กองม้าอ้อมตีกองหลังของแนวศัตรูที่เลือก',
+      needsLane: true,
+      available: !used && hasCav && hasAnyFoe,
+      reason: used ? 'ใช้กลศึกในศึกนี้แล้ว' : !hasCav ? 'ต้องมีกองม้าเหลือรอด' : '',
+      warnCold: false,
+    },
+  ];
+
+  if (canHide) {
+    list.push({
+      k: 'ambush',
+      th: 'ซุ่มตี',
+      desc: 'ใช้ภูมิประเทศอำพราง — แนวที่เลือกตีแรงขึ้น 60% ในยกนี้',
+      needsLane: true,
+      available: !used && hasAnyUs,
+      reason: used ? 'ใช้กลศึกในศึกนี้แล้ว' : '',
+      warnCold: false,
+    });
+  }
+
+  return { used, defaultLane, foeByLane, isColdOrWet, list };
+}
+
+export function frontUnit(S) {
+  return branchTierUnit(S, 'spear');
 }
 
 export function backUnit(S) {
-  return S.home.built.barracks ? 'hunter' : 'sling';
+  return branchTierUnit(S, 'ranged');
 }
 
 export function splitLanes(total) {
@@ -31,19 +355,37 @@ export function splitLanes(total) {
   return [0, 1, 2].map(i => Math.floor(n / 3) + (i < n % 3 ? 1 : 0));
 }
 
-// lanes = [คนแนวซ้าย, กลาง, ขวา]
-export function army(S, lanes) {
+// รองรับทั้ง legacy array [l0, l1, l2] และ formation 4 สาย { laneBranch, laneMen, laneRanged } (INV-WAR-1: ≤ 1 row:0 / แนว)
+export function army(S, formationOrLanes) {
   const v = R(S.home.vet);
-  const f = frontUnit(S);
-  const bk = backUnit(S);
-  return lanes.flatMap((n, l) => {
-    const m = Math.max(0, R(n));
-    const b = Math.floor(m / 3);
-    return [
-      [f, m - b, l, 0, v],
-      [bk, b, l, 1, v],
-    ].filter(x => x[1] > 0);
-  });
+  if (Array.isArray(formationOrLanes)) {
+    const f = frontUnit(S);
+    const bk = backUnit(S);
+    return formationOrLanes.flatMap((n, l) => {
+      const m = Math.max(0, R(n));
+      const b = Math.floor(m / 3);
+      return [
+        [f, m - b, l, 0, v],
+        [bk, b, l, 1, v],
+      ].filter(x => x[1] > 0);
+    });
+  }
+
+  const laneBranch = formationOrLanes?.laneBranch || ['spear', 'spear', 'spear'];
+  const laneMen = formationOrLanes?.laneMen || [0, 0, 0];
+  const laneRanged = formationOrLanes?.laneRanged || [0, 0, 0];
+  const rUnit = branchTierUnit(S, 'ranged');
+  const out = [];
+  for (let l = 0; l < 3; l++) {
+    const fCount = Math.max(0, R(laneMen[l] || 0));
+    const rCount = Math.max(0, R(laneRanged[l] || 0));
+    const rawBranch = laneBranch[l] || 'spear';
+    const fBranch = rawBranch === 'ranged' ? 'spear' : rawBranch;
+    const fUnit = branchTierUnit(S, fBranch);
+    if (fCount > 0) out.push([fUnit, fCount, l, 0, v]);
+    if (rCount > 0) out.push([rUnit, rCount, l, 1, v]);
+  }
+  return out;
 }
 
 export function enemyScale(S) {
@@ -126,7 +468,7 @@ export function createYear1BattleSpec(S, where) {
     field: fieldForYear1(S, where),
     season: where === 'camp' ? SEASON_KEYS[S.q] : 'autumn',
     tier: S.tier,
-    know: where === 'camp' ? Boolean(S.local.campSeen) : Boolean(S.home.built.tower),
+    know: (where === 'camp' ? Boolean(S.local.campSeen) : Boolean(S.home.built.tower)) || hasScoutIntel(S),
     men: splitLanes(S.home.men),
     ord: ['hold', 'hold', 'hold'],
     foe: foeUnits,
@@ -155,7 +497,7 @@ export function createForceVillageBattleSpec(S, id, warEngine = globalThis.War?.
     field: v.proud ? 'siege1' : 'village',
     season: SEASON_KEYS[S.q],
     tier: S.tier,
-    know: Boolean(S.home.built.tower),
+    know: Boolean(S.home.built.tower) || hasScoutIntel(S),
     men: splitLanes(menSend),
     ord: ['hold', 'hold', 'hold'],
     foe: foeUnits,
@@ -192,7 +534,7 @@ function createHitBattleSpec(S, rawN, unitList, k, where, attacker, warEngine) {
     field,
     season: SEASON_KEYS[S.q],
     tier: S.tier,
-    know: Boolean(S.home.built.tower),
+    know: Boolean(S.home.built.tower) || hasScoutIntel(S),
     men: splitLanes(menAvail),
     ord: ['hold', 'hold', 'hold'],
     foe: foeUnits,
@@ -556,7 +898,7 @@ export function resolveTwoEnvoysChoice(S, optionId, warEngine = globalThis.War?.
     field: 'rampart',
     season: 'winter',
     tier: S.tier,
-    know: Boolean(S.home.built.tower),
+    know: Boolean(S.home.built.tower) || hasScoutIntel(S),
     men: splitLanes(homeMen(S)),
     ord: ['hold', 'hold', 'hold'],
     foe: foeUnits,
@@ -596,7 +938,16 @@ export function startBattleEngine(S, spec, warEngine = globalThis.War?.Engine, o
           targetVillageId: spec.targetVillageId || null,
         });
 
-  const armyUnits = army(S, spec.men);
+  const useLegacy = Boolean(opts.useLegacyArmy || S?.local?.legacySliders);
+  let formation = null;
+  let armyUnits;
+  if (useLegacy && !spec.formation) {
+    armyUnits = army(S, spec.men);
+  } else {
+    formation = spec.formation || buildBattleFormation(S, totalMen, spec.preset || 'balanced');
+    armyUnits = army(S, formation);
+  }
+
   const engine =
     totalMen >= C.minFightMen
       ? warEngine.start({
@@ -625,28 +976,85 @@ export function startBattleEngine(S, spec, warEngine = globalThis.War?.Engine, o
           over: { win: false, why: 'คนเฝ้าไม่พอตั้งแนว' },
         };
 
+  const laneBranch = formation
+    ? [...formation.laneBranch]
+    : Array.isArray(spec.laneBranch)
+      ? [...spec.laneBranch]
+      : ['spear', 'spear', 'spear'];
+  const laneRanged = formation
+    ? [...formation.laneRanged]
+    : Array.isArray(spec.laneRanged)
+      ? [...spec.laneRanged]
+      : spec.men.map(n => Math.floor(Math.max(0, R(n)) / 3));
+  const laneMen = formation
+    ? [...formation.laneMen]
+    : spec.men.map((n, l) => Math.max(0, R(n) - (laneRanged[l] || 0)));
+  const men = formation ? [...formation.men] : [...spec.men];
+  const ord = spec.preset && formation ? [...formation.ord] : [...spec.ord];
+
   return {
     where: spec.where,
     field: spec.field,
     season: spec.season ?? SEASON_KEYS[S.q],
     know: Boolean(spec.know),
     ph: engine.over ? 3 : 0,
-    men: [...spec.men],
-    ord: [...spec.ord],
-    laneBranch: Array.isArray(spec.laneBranch) ? [...spec.laneBranch] : ['spear', 'spear', 'spear'],
-    laneRanged: Array.isArray(spec.laneRanged)
-      ? [...spec.laneRanged]
-      : spec.men.map(n => Math.floor(Math.max(0, R(n)) / 3)),
+    preset: formation?.preset || 'balanced',
+    men,
+    ord,
+    laneBranch,
+    laneMen,
+    laneRanged,
     trickUsed: false,
     p2Trick: null,
     targetVillageId: spec.targetVillageId ?? null,
     attacker: spec.attacker ?? 'bandit',
+    foeSpec: spec.foe.map(u => [...u]),
     foeTotal: spec.foeTotal ?? spec.foe.reduce((a, u) => a + u[1], 0),
     closeMode: spec.closeMode ?? null,
     closeGaveTo: spec.closeGaveTo ?? null,
     officerId: spec.officerId ?? null,
     engine,
   };
+}
+
+// รีบิลด์ War.Engine ตอนปรับทัพใน Action 1 (ph === 0) ให้ตรงกับ laneBranch / laneMen / laneRanged เป๊ะ
+export function rebuildBattleEngine(S, ab, warEngine = globalThis.War?.Engine) {
+  if (!ab || !warEngine) return ab?.engine || null;
+  const eng = ab.engine;
+  const foeSpec =
+    Array.isArray(ab.foeSpec) && ab.foeSpec.length > 0
+      ? ab.foeSpec
+      : (eng?.sq?.[1] || []).map(q => [q.u, q.start ?? q.men, q.lane, q.row, q.vet || 0]);
+  const laneBranch = Array.isArray(ab.laneBranch) ? ab.laneBranch : ['spear', 'spear', 'spear'];
+  const laneRanged = Array.isArray(ab.laneRanged)
+    ? ab.laneRanged
+    : ab.men.map(n => Math.floor(Math.max(0, R(n)) / 3));
+  const laneMen = Array.isArray(ab.laneMen)
+    ? ab.laneMen
+    : ab.men.map((n, l) => Math.max(0, R(n) - (laneRanged[l] || 0)));
+
+  ab.laneBranch = [...laneBranch];
+  ab.laneMen = laneMen.map(n => Math.max(0, R(n)));
+  ab.laneRanged = laneRanged.map(n => Math.max(0, R(n)));
+  ab.men = [0, 1, 2].map(l => ab.laneMen[l] + ab.laneRanged[l]);
+
+  const armyUnits = army(S, {
+    laneBranch: ab.laneBranch,
+    laneMen: ab.laneMen,
+    laneRanged: ab.laneRanged,
+  });
+  ab.engine = warEngine.start({
+    army: armyUnits,
+    foe: foeSpec,
+    field: ab.field || eng?.field || 'village',
+    tier: eng?.tier ?? S.tier,
+    season: ab.season || eng?.season || SEASON_KEYS[S.q],
+    seed: eng?.seed || S.seed * 3 + S.done,
+    max: eng?.max || 6,
+    gen: eng?.gen?.[0] ?? null,
+    foeGen: eng?.gen?.[1] ?? null,
+  });
+  return ab.engine;
 }
 
 // ตัดสินผลศึกทุกประเภทในที่เดียว (camp, raid, village, forage, close, arrest)
@@ -661,7 +1069,12 @@ export function settleBattle(S, battleSpec, res) {
   const menBefore = Math.max(1, S.home.men);
   const dead = (res.us || []).reduce((a, x) => a + x.dead, 0);
   const kill = (res.foe || []).reduce((a, x) => a + x.dead, 0);
-  deductUnitsProportional(S, dead);
+  // INV-WAR-3: หักทหารตายตรงตามสายยูนิตจริงของกองที่เสียชีวิต
+  if (Array.isArray(res.us) && res.us.some(q => q && typeof q.u === 'string')) {
+    deductUnitsFromBattleResult(S, res.us);
+  } else {
+    deductUnitsProportional(S, dead);
+  }
   S.home.arms = Math.min(S.home.arms, S.home.men);
   S.stats.dead += dead;
   S.stats[res.win ? 'wonN' : 'lostN']++;

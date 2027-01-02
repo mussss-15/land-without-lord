@@ -570,21 +570,22 @@ function renderArmyTab(app) {
     if (app.subtab) app.subtab.army = 'forces';
   }
 
-  const maxRec = E.recruitMax(S);
-  const maxHire = E.hireMax(S);
+  const recBranch = E.UNIT_BRANCH_IDS.includes(app.draft.recBranch) ? app.draft.recBranch : 'spear';
+  const hireBranch = E.UNIT_BRANCH_IDS.includes(app.draft.hireBranch) ? app.draft.hireBranch : 'sword';
+  app.draft.recBranch = recBranch;
+  app.draft.hireBranch = hireBranch;
+
+  const maxRec = E.recruitMax(S, recBranch);
+  const maxHire = E.hireMax(S, hireBranch);
   app.draft.rec = Math.min(app.draft.rec ?? 0, maxRec);
   app.draft.hire = Math.min(Math.max(E.FORT.hireMin, app.draft.hire ?? E.FORT.hireMin), Math.max(E.FORT.hireMin, maxHire));
   const disOrder = S.home.orders < 1 ? ' disabled' : '';
 
-  const known = Boolean(S.local.campSeen || S.home.built.tower);
+  const known = Boolean(S.local.campSeen || S.home.built.tower || E.hasScoutIntel(S));
   const y1Foes = E.foeCount(S);
   const vetLabel = ['ยังไม่เคยฝึก', 'พอยืนแถวได้', 'ฝึกเต็มที่'][Math.round(S.home.vet)] || 'ฝึกเต็มที่';
-  const weaponLabel =
-    E.frontUnit(S) === 'spear'
-      ? 'หอก + ธนูล่าสัตว์'
-      : E.frontUnit(S) === 'bamboo'
-        ? 'ไม้ไผ่แหลม + สลิง'
-        : 'คราดชาวบ้าน + สลิง';
+  const units = E.syncUnitsToMen(S);
+  const scoutIntelActive = E.hasScoutIntel(S);
 
   const unguardedWarn = diploUnlocked && S.local.villages.some(v => v.in && E.villageEffectiveGuard(S, v) < 1);
   const officerWarn = S.officers?.list?.some(o => o.status === 'active' && o.rewardDue?.length > 0);
@@ -600,15 +601,53 @@ function renderArmyTab(app) {
       ];
   const subtabsHtml = renderSubtabsHtml('army', sub, subtabItems);
 
+  const renderBranchSelector = (attrName, selected) => `
+    <div class="branch-pick-row" role="group" aria-label="เลือกสายทหาร">
+      ${E.UNIT_BRANCH_IDS.map(b => {
+        const meta = E.UNIT_BRANCHES[b];
+        return `<button type="button" class="branch-pick-btn" data-${attrName}="${b}" aria-pressed="${selected === b}">
+          <b>${meta.th}</b>
+          <small>${E.branchTierName(S, b)}</small>
+        </button>`;
+      }).join('')}
+    </div>
+  `;
+
   let bodyHtml = '';
   if (sub === 'forces') {
     const extraArmyHtml = app.hooks.renderArmyExtra ? app.hooks.renderArmyExtra(app) : '';
     const recDisabled = maxRec < 1 || (app.draft.rec || 0) < 1 || S.home.orders < 1 ? ' disabled' : '';
+    const recExtraSilver = E.branchExtraSilver(S, recBranch);
+    const recIronCost = E.branchIronCost(S, recBranch);
+    const hireUnitSilver = E.FORT.hire + E.branchExtraSilver(S, hireBranch);
+    const recCostNotes = [];
+    if (recExtraSilver > 0) recCostNotes.push(`ค่าม้า/อาน +${recExtraSilver} ตำลึง/คน`);
+    if (recIronCost > 0) recCostNotes.push(`ใช้เหล็กคลัง ${recIronCost} ชั่ง/คน`);
+    if (recBranch === 'cav') recCostNotes.push(`โควตากองม้าเพิ่มได้อีก ${N(E.cavAddMax(S))} คน (ไม่เกิน 25%)`);
+
+    const unitCardsHtml = E.UNIT_BRANCH_IDS.map(b => {
+      const meta = E.UNIT_BRANCHES[b];
+      const count = units[b] || 0;
+      const tierName = E.branchTierName(S, b);
+      const cavNote = b === 'cav' && scoutIntelActive ? '<span class="badge gold">เปิดข่าวกรองศึก</span>' : '';
+      return `
+        <div class="unit-card" data-unit-card="${b}">
+          <div class="unit-card-top">
+            <b>${meta.th}</b>
+            <span class="unit-count">${N(count)} คน</span>
+          </div>
+          <div class="unit-tier">${tierName}</div>
+          <div class="unit-counter">${meta.counter}</div>
+          ${cavNote}
+        </div>
+      `;
+    }).join('');
+
     bodyHtml = `
       <ul class="kv">
         <li>ทหารทั้งหมด <b>${N(S.home.men)} คน</b></li>
         <li>เฝ้าฐาน / เฝ้าหมู่บ้าน <b data-live="army-split">${N(E.homeMen(S))} / ${N(E.totalVillageGuards(S))} คน</b></li>
-        <li>อาวุธครบมือ <b>${N(S.home.arms)} ชุด (${weaponLabel})</b></li>
+        <li>อาวุธครบมือ <b>${N(S.home.arms)} ชุด</b></li>
         <li>การฝึก <b>${vetLabel}</b></li>
         ${
           S.year === 1351
@@ -617,16 +656,27 @@ function renderArmyTab(app) {
         }
       </ul>
 
+      <h3 id="sec-units">ทำเนียบกำลังพล 4 สาย</h3>
+      <div class="unit-branch-grid" id="unit-branch-grid">${unitCardsHtml}</div>
+      <p class="hint-line">แพ้ทาง: หอกชนะม้า · ดาบชนะหอก · ม้าชนะยิง (กองม้าจำกัดไม่เกิน 25% · อาวุธครบ ≥ 60% ปลดขั้น 2–3)</p>
+
       <h3 id="sec-rec">เรียกอาสาเพิ่ม</h3>
-      ${sliderHtml('sl-rec', maxRec, app.draft.rec, 'จำนวนอาสา', 'rec')}
-      <p class="hint-line">ทหารกินข้าวจากยุ้งหลวงเดือนละ ${E.C.soldierEat} สือ/คน · มีอาวุธครบ ≥ 60% จะเปลี่ยนเป็นหอกไผ่หรือพลหอก</p>
-      <button type="button" class="g-btn full-btn" id="btn-do-rec"${recDisabled}>${oneOrderLabel('เรียกอาสา')}</button>
+      ${renderBranchSelector('rec-branch', recBranch)}
+      ${sliderHtml('sl-rec', maxRec, app.draft.rec, `จำนวนอาสา (${E.UNIT_BRANCHES[recBranch].th})`, 'rec')}
+      <p class="hint-line">${
+        recCostNotes.length
+          ? `${recCostNotes.join(' · ')} · กินข้าวเดือนละ ${E.C.soldierEat} สือ/คน`
+          : `ทหารกินข้าวจากยุ้งหลวงเดือนละ ${E.C.soldierEat} สือ/คน`
+      }</p>
+      <button type="button" class="g-btn full-btn" id="btn-do-rec"${recDisabled}>${oneOrderLabel(`เรียก${E.UNIT_BRANCHES[recBranch].th}`)}</button>
 
       ${
         S.year >= 1352
-          ? `<h3 id="sec-hire">จ้างทหารแตกทัพ (คนละ ${E.FORT.hire} ตำลึง พร้อมอาวุธ)</h3>
-             ${sliderHtml('sl-hire', maxHire, Math.min(app.draft.hire, maxHire), 'จำนวนจ้าง', 'hire')}
-             <button type="button" class="g-btn full-btn" id="btn-do-hire"${maxHire < E.FORT.hireMin ? ' disabled' : disOrder}>${oneOrderLabel('จ้างทหารแตกทัพ')}</button>`
+          ? `<h3 id="sec-hire">จ้างทหารแตกทัพ (คนละ ${hireUnitSilver} ตำลึง พร้อมอาวุธ)</h3>
+             ${renderBranchSelector('hire-branch', hireBranch)}
+             ${sliderHtml('sl-hire', maxHire, Math.min(app.draft.hire, maxHire), `จำนวนจ้าง (${E.UNIT_BRANCHES[hireBranch].th})`, 'hire')}
+             ${hireBranch === 'cav' ? `<p class="hint-line">กองม้าเพิ่มได้อีก ${N(E.cavAddMax(S))} คน (รวมค่าม้า/อาน +${E.branchExtraSilver(S, 'cav')} ตำลึง/คน)</p>` : ''}
+             <button type="button" class="g-btn full-btn" id="btn-do-hire"${maxHire < E.FORT.hireMin ? ' disabled' : disOrder}>${oneOrderLabel(`จ้าง${E.UNIT_BRANCHES[hireBranch].th}`)}</button>`
           : ''
       }
 
@@ -1125,8 +1175,19 @@ export function attachPanels(app) {
       'trade',
       `${ds ? 'ขาย' : 'ซื้อ'} ${N(app.draft.amt)} ${UNITS[dk]} ${ds ? 'ได้' : 'จ่าย'} ${N(app.draft.amt * E.price(S, dk, Boolean(ds)))} ตำลึง`,
     );
-    setLive('rec', `เรียก ${N(app.draft.rec)} คน`);
-    setLive('hire', `จ้าง ${N(app.draft.hire)} คน (${N(app.draft.hire * E.FORT.hire)} ตำลึง)`);
+    const recBranch = E.UNIT_BRANCH_IDS.includes(app.draft.recBranch) ? app.draft.recBranch : 'spear';
+    const hireBranch = E.UNIT_BRANCH_IDS.includes(app.draft.hireBranch) ? app.draft.hireBranch : 'sword';
+    const recExtraSilver = E.branchExtraSilver(S, recBranch) * (app.draft.rec || 0);
+    const recIronCost = E.branchIronCost(S, recBranch) * (app.draft.rec || 0);
+    const recCostStr = [
+      recExtraSilver ? `${N(recExtraSilver)} ตำลึง` : '',
+      recIronCost ? `เหล็ก ${N(recIronCost)}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    setLive('rec', `เรียก ${N(app.draft.rec)} คน${recCostStr ? ` (${recCostStr})` : ''}`);
+    const hireUnitSilver = E.FORT.hire + E.branchExtraSilver(S, hireBranch);
+    setLive('hire', `จ้าง ${N(app.draft.hire)} คน (${N(app.draft.hire * hireUnitSilver)} ตำลึง)`);
     setLive('army-split', `${N(E.homeMen(S))} / ${N(E.totalVillageGuards(S))} คน`);
     for (const v of S.local.villages) {
       setLive(`vg-${v.id}`, `เฝ้า ${N(v.guard)} คน (ฐานเหลือ ${N(E.homeMen(S))} คน)`);
@@ -1140,7 +1201,9 @@ export function attachPanels(app) {
       tradeBtn.disabled = mx < 1 || (app.draft.amt || 0) < 1 || S.home.orders < 1;
     }
     const recBtn = document.getElementById('btn-do-rec');
-    if (recBtn) recBtn.disabled = E.recruitMax(S) < 1 || (app.draft.rec || 0) < 1 || S.home.orders < 1;
+    if (recBtn) recBtn.disabled = E.recruitMax(S, recBranch) < 1 || (app.draft.rec || 0) < 1 || S.home.orders < 1;
+    const hireBtn = document.getElementById('btn-do-hire');
+    if (hireBtn) hireBtn.disabled = E.hireMax(S, hireBranch) < E.FORT.hireMin || (app.draft.hire || 0) < E.FORT.hireMin || S.home.orders < 1;
   };
 
   function selectVillageAndScroll(a, vid) {
@@ -1299,8 +1362,25 @@ export function attachPanels(app) {
       a.runAction(E.trade(S, k, a.draft.amt, Boolean(s)), 'ซื้อขายที่ตลาดเรียบร้อย', s ? 'coin' : 'pay');
       return true;
     }
+    if (btn.dataset.recBranch) {
+      a.draft.recBranch = btn.dataset.recBranch;
+      const mx = E.recruitMax(S, a.draft.recBranch);
+      a.draft.rec = Math.min(a.draft.rec || Math.min(5, mx), mx);
+      a.playSfx('click');
+      a.render(true);
+      return true;
+    }
+    if (btn.dataset.hireBranch) {
+      a.draft.hireBranch = btn.dataset.hireBranch;
+      const mx = E.hireMax(S, a.draft.hireBranch);
+      a.draft.hire = Math.min(Math.max(E.FORT.hireMin, a.draft.hire || E.FORT.hireMin), Math.max(E.FORT.hireMin, mx));
+      a.playSfx('click');
+      a.render(true);
+      return true;
+    }
     if (btn.id === 'btn-do-rec') {
-      const ok = a.runAction(E.recruit(S, a.draft.rec), 'เรียกอาสาเพิ่มแล้ว', 'march');
+      const b = E.UNIT_BRANCH_IDS.includes(a.draft.recBranch) ? a.draft.recBranch : 'spear';
+      const ok = a.runAction(E.recruit(S, a.draft.rec, b), `เรียก${E.branchTierName(S, b)}เพิ่มแล้ว`, 'march');
       if (ok) {
         const officer = E.checkFirstOfficer(S);
         if (officer) {
@@ -1311,7 +1391,8 @@ export function attachPanels(app) {
       return true;
     }
     if (btn.id === 'btn-do-hire') {
-      const ok = a.runAction(E.hire(S, a.draft.hire), 'จ้างทหารแตกทัพแล้ว', 'march');
+      const b = E.UNIT_BRANCH_IDS.includes(a.draft.hireBranch) ? a.draft.hireBranch : 'sword';
+      const ok = a.runAction(E.hire(S, a.draft.hire, b), `จ้าง${E.branchTierName(S, b)}แล้ว`, 'march');
       if (ok) {
         const officer = E.checkFirstOfficer(S);
         if (officer) {
