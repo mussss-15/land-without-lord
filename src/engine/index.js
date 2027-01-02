@@ -12,5 +12,6 @@ export * from './events.js';
 export * from './incidents.js';
 export * from './choices.js';
 export * from './missions.js';
+export * from './compendium.js';
 export * from './matters.js';
 export * from './turn.js';

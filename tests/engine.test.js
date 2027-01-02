@@ -1935,6 +1935,116 @@ test('Sprint 2: Action 2 availableTricks and War.Engine.round execute rally/fire
   }
 });
 
+test('Hall of Records: catalog validates against Faces.HISTORY and has balanced 12/6/6/6 achievements', async () => {
+  const fs = await import('node:fs');
+  const vm = await import('node:vm');
+  const ctx = vm.createContext({ globalThis: {} });
+  ctx.globalThis = ctx;
+  ctx.window = ctx;
+  ctx.self = ctx;
+  vm.runInContext(fs.readFileSync(path.join(REPO_ROOT, 'game-kit/js/faces.js'), 'utf8'), ctx);
+
+  const check = EngineAPI.validateCompendiumCatalog(ctx.Faces.HISTORY);
+  assert.equal(check.ok, true, `Compendium catalog errors: ${check.issues.join('; ')}`);
+  assert.equal(EngineAPI.WARLORD_CATALOG.length, 16);
+  assert.equal(EngineAPI.ACHIEVEMENT_DEFS.length, 30);
+
+  const byAct = [1, 2, 3, 4].map(a => EngineAPI.ACHIEVEMENT_DEFS.filter(x => x.act === a).length);
+  assert.deepEqual(byAct, [12, 6, 6, 6]);
+  assert.equal(EngineAPI.WARLORD_CATALOG.filter(w => w.act === 1).length, 4);
+
+  // Every warlord in catalog can render a bare portrait for dark silhouette mode
+  for (const w of EngineAPI.WARLORD_CATALOG) {
+    const entry = ctx.Faces.HISTORY[w.id];
+    assert.ok(entry && entry.f, `Missing Faces.HISTORY entry for ${w.id}`);
+    const bare = ctx.Faces.kit.portrait(entry.f, { bare: true });
+    assert.equal(typeof bare, 'string');
+    assert.ok(bare.length > 50, `Expected non-empty bare SVG for ${w.id}`);
+  }
+});
+
+test('Hall of Records: syncProfileFromState unlocks Act 1 achievements/warlords idempotently and recovers corrupt JSON', () => {
+  // Corrupt JSON recovery
+  const recovered = EngineAPI.parseProfile('{broken-json');
+  assert.equal(recovered.v, EngineAPI.PROFILE_VERSION);
+  assert.deepEqual(recovered.achievements, {});
+  assert.deepEqual(recovered.warlords, {});
+
+  const profile = EngineAPI.createDefaultProfile();
+  const S = createInitialState(77);
+  S.year = 1353;
+  S.q = 3;
+  S.done = 12;
+  S.tier = 2;
+  S.player.rank = 'r2';
+  S.player.stance = 'independent';
+  S.home.civ = 2300;
+  S.home.men = 180;
+  S.home.units = { spear: 60, sword: 45, ranged: 40, cav: 35 };
+  S.home.built.smith = 1;
+  S.home.built.barracks = 1;
+  S.home.built.earthwall = 1;
+  S.local.campCleared = true;
+  S.local.rebelUnlocked = true;
+  S.local.villages.forEach(v => { v.in = true; });
+  S.stats.wonN = 4;
+  S.stats.tricksWon = 1;
+  S.stats.hungry = 0;
+  S.stats.tookByForce = 0;
+  S.stats.closeWin = true;
+  S.stats.closeSide = 'stand-alone';
+  S.events.fired = {
+    'red-turban': { t: 1, branch: 'a' },
+    haozhou: { t: 4, branch: 'a' },
+    'zhang-rise': { t: 8, branch: 'a' },
+  };
+
+  const first = EngineAPI.syncProfileFromState(profile, S, { runFinished: true });
+  assert.equal(first.changed, true);
+  assert.equal(first.newlyDiscoveredWarlords.length, 4);
+  assert.deepEqual(
+    first.newlyDiscoveredWarlords.map(w => w.id).sort(),
+    ['guozx', 'liuft', 'toghto', 'zhangsc'],
+  );
+
+  // Should unlock Act 1 achievements matching state, and NEVER unlock Act 2-4 sealed achievements
+  const gotIds = Object.keys(first.profile.achievements);
+  for (const expected of [
+    'ach-bandit-hunter',
+    'ach-bailiff',
+    'ach-fort-builder',
+    'ach-peaceful-five',
+    'ach-four-branches',
+    'ach-tactician',
+    'ach-zero-starve',
+    'ach-independent-fort',
+  ]) {
+    assert.ok(gotIds.includes(expected), `Expected ${expected} to unlock`);
+  }
+  const sealedUnlocked = gotIds.filter(id => {
+    const def = EngineAPI.ACHIEVEMENT_DEFS.find(a => a.id === id);
+    return def && def.act > 1;
+  });
+  assert.deepEqual(sealedUnlocked, [], 'Future chapter achievements must not unlock during Act 1');
+
+  // Repeat sync is idempotent (no duplicate notifications or double-counted runsCompleted)
+  const runsBefore = first.profile.stats.runsCompleted;
+  const second = EngineAPI.syncProfileFromState(first.profile, S, { runFinished: false });
+  assert.equal(second.newlyUnlockedAchievements.length, 0);
+  assert.equal(second.newlyDiscoveredWarlords.length, 0);
+  assert.equal(second.profile.stats.runsCompleted, runsBefore);
+
+  // Round-trip serialization preserves all records
+  const serialized = EngineAPI.serializeProfile(second.profile);
+  const parsed = EngineAPI.parseProfile(serialized);
+  const sum = EngineAPI.getCompendiumSummary(parsed);
+  assert.equal(sum.warlordDiscovered, 4);
+  assert.equal(sum.warlordTotal, 16);
+  assert.equal(sum.achUnlocked, gotIds.length);
+  assert.equal(sum.achTotal, 30);
+  assert.equal(sum.stats.bestTier, 2);
+});
+
 
 
 

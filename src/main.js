@@ -7,6 +7,7 @@ import { attachModals } from './ui/modals.js';
 import { attachWarView } from './ui/war-view.js';
 import { attachTutorial } from './ui/tutorial.js';
 import { attachSettings } from './ui/settings.js';
+import { attachCompendium } from './ui/compendium.js';
 import { installAudioEngine } from './ui/audio.js';
 
 async function boot() {
@@ -20,6 +21,7 @@ async function boot() {
     attachWarView(app);
     attachTutorial(app);
     attachSettings(app);
+    attachCompendium(app);
     globalThis.__LWL_APP__ = app;
     let resumed = false;
     try {

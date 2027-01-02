@@ -317,6 +317,7 @@ export function createInitialState(seed = 1, opts = {}) {
       won: false,
       wonN: 0,
       lostN: 0,
+      tricksWon: 0,
       unpaid: 0,
       revolts: 0,
       usedTwoBooks: false,

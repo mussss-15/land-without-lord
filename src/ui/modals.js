@@ -354,7 +354,7 @@ function renderSeasonReportModal(app) {
         </div>
         <div class="overlay-foot">
           <button type="button" class="g-btn gold full-btn" id="btn-next-season">
-            ${S.stats.over ? 'ดูบทสรุปเดโม่' : willHit1353 ? 'เปิดม้วนสรุปเดโม่ ค.ศ. 1353' : `ขึ้นฤดู${E.SEASONS[(S.q + 1) % 4]}`}
+            ${S.stats.over ? 'ดูบทสรุปพงศาวดาร' : willHit1353 ? 'เปิดม้วนสรุปบทที่ 1 · ค.ศ. 1353' : `ขึ้นฤดู${E.SEASONS[(S.q + 1) % 4]}`}
           </button>
         </div>
       </div>
@@ -395,7 +395,7 @@ function buildFeedbackSummary(S, bundle) {
         ? 'ชนะศึกตัดสิน 1353'
         : `พ่ายศึก 1353 (เมืองขึ้นฝ่าย${E.FACTION_NAMES[S.diplomacy.lord] || S.diplomacy.lord})`;
   return [
-    `แผ่นดินไร้นาย (เดโม่ ค.ศ. 1351–1353) · ${rankTitle(S.player?.rank)} ${S.player?.name} แห่ง${S.home?.name}`,
+    `แผ่นดินไร้นาย · บทที่ 1 (ค.ศ. 1351–1353) · ${rankTitle(S.player?.rank)} ${S.player?.name} แห่ง${S.home?.name}`,
     `ฐานะ: ${tierLabel} · จุดยืน: ${stanceTh} · ผลศึก 1353: ${closeResult}`,
     `ประชากร ${N(E.people(S))} คน · ทหาร ${N(S.home.men)} คน · หมู่บ้านใต้ธง ${S.local.villages.filter(v => v.in).length}/5`,
     `ฉายา: ${titleNames}`,
@@ -456,8 +456,15 @@ function renderEndingModal(app) {
   const tierLabel = S.tier >= 3 ? 'เขตอำเภอ (ขั้น 3)' : S.tier >= 2 ? `ขั้นป้อม (ฤดูที่ ${S.home.fortReachedAt})` : 'ขั้นหมู่บ้าน';
   const stanceMeta = E.getStanceMeta(S.player.stance);
 
+  const prof = app.getProfile ? app.getProfile() : E.createDefaultProfile();
+  const compSum = E.getCompendiumSummary(prof);
+  const runAchIds = (app.runUnlockedAchievements || []).filter(id => Boolean(prof.achievements[id]));
+  const unlockedHere = runAchIds
+    .map(id => E.ACHIEVEMENT_DEFS.find(a => a.id === id))
+    .filter(Boolean);
+
   return `
-    <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="สรุปพงศาวดารเดโม่" id="modal-ending">
+    <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="สรุปพงศาวดารบทที่ 1" id="modal-ending">
       <div class="overlay-inner overlay-flex">
         <div class="overlay-pic">${picSvg}</div>
         <div class="overlay-body">
@@ -478,6 +485,14 @@ function renderEndingModal(app) {
             <li>ชนะศึก / แพ้ศึก <b>${S.stats.wonN} / ${S.stats.lostN} ครั้ง</b></li>
           </ul>
           ${
+            unlockedHere.length > 0
+              ? `<h3>ตราที่จารึกใหม่ในรอบนี้</h3>
+                 <div class="badge-row" style="margin-bottom:8px">
+                   ${unlockedHere.map(a => `<span class="badge gold">${a.title}</span>`).join('')}
+                 </div>`
+              : ''
+          }
+          ${
             flagLines.length > 0
               ? `<h3>เส้นทางที่ท่านเลือกตลอด 3 ปี</h3><ul class="off-ledger">${flagLines.map(l => `<li>${l}</li>`).join('')}</ul>`
               : ''
@@ -488,15 +503,18 @@ function renderEndingModal(app) {
               : ''
           }
           <div class="frontier-box finale-wait-box">
-            <h3>จบบทปฐมบทฉบับเดโม่ (ค.ศ. 1351–1353)</h3>
-            <p>บทต่อไปสู่เส้นทางเจ้าเมือง ขุนศึกชิงแผ่นดิน และราชบัลลังก์ (ค.ศ. 1354+) กำลังพัฒนา — รออัปเดตเร็วๆ นี้!</p>
-            <p>ขอบคุณที่ร่วมทดลองเล่น สามารถกดปุ่มด้านล่างเพื่อคัดลอกสรุปผลรอบนี้ส่งฟีดแบ็กให้ผู้พัฒนาได้ทันที</p>
+            <h3>จบบทที่ 1: ปฐมบทลุ่มน้ำหวย (ค.ศ. 1351–1353)</h3>
+            <p>เรื่องราวและตราเกียรติยศของท่านถูกจารึกไว้ในหอจารึกแล้ว (ตราความสำเร็จ ${compSum.achUnlocked}/${compSum.achTotal} · ขุนศึก ${compSum.warlordDiscovered}/${compSum.warlordTotal})</p>
+            <p>บทที่ 2: ขุนศึกครองเมือง (ค.ศ. 1354+) และศึกชิงแผ่นดินกับเหล่าขุนศึกใหญ่กำลังจัดเตรียม — กดดูทำเนียบขุนศึกหรือคัดลอกสรุปผลส่งฟีดแบ็กได้ด้านล่าง</p>
           </div>
           <h3>พงศาวดาร</h3>
           ${renderChronicleHtml(S, app.bundle)}
         </div>
         <div class="overlay-foot overlay-foot-stack">
-          <button type="button" class="g-btn paper full-btn" id="btn-copy-feedback">คัดลอกสรุปผลส่งฟีดแบ็ก</button>
+          <div class="two-col-btns">
+            <button type="button" class="g-btn paper" id="btn-open-compendium" data-comp-start-tab="achievements">หอจารึก (${compSum.achUnlocked}/${compSum.achTotal})</button>
+            <button type="button" class="g-btn paper" id="btn-copy-feedback">คัดลอกสรุปผล</button>
+          </div>
           <button type="button" class="g-btn gold full-btn" id="btn-play-again">เริ่มรอบใหม่ / กลับหน้าแรก</button>
         </div>
       </div>
@@ -628,6 +646,7 @@ export function attachModals(app) {
       a.draft.eventStep = 0;
       const adv = E.advanceToNextSeason(S, { eventsData: a.bundle.events });
       if (adv.finished) {
+        a.syncProfile?.({ runFinished: true, silent: true });
         if (globalThis.Sound) {
           globalThis.Sound.music(!S.stats.over && S.stats.closeWin ? 'glory' : 'sorrow');
         }

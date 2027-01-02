@@ -104,6 +104,34 @@ export function npcPortrait(role, seed, expr = 'neutral') {
   };
 }
 
+let silhouetteUid = 0;
+
+// พอร์ตเทรตขุนศึกประวัติศาสตร์จาก Faces.HISTORY (ถ้ายังไม่พบตัว: วาดรูปจริงแล้วลงสีดำทึบทั้งตัวในกรอบเหล็กหม่น)
+export function historicalPortrait(id, { undiscovered = false } = {}) {
+  const F = globalThis.Faces;
+  const entry = F?.HISTORY?.[id];
+  if (!entry || !entry.f) return '';
+  if (!undiscovered) {
+    return F.draw(entry.f);
+  }
+  const bare = F.kit.portrait(entry.f, { bare: true });
+  const clipId = `sil-niche-${++silhouetteUid}`;
+  const inkSilhouette = bare
+    .replace(/fill="(?!none")[^"]*"/g, 'fill="#14100d"')
+    .replace(/stroke="(?!none")[^"]*"/g, 'stroke="#14100d"');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 300" width="240" height="300" role="img" aria-label="ขุนศึกที่ยังไม่พบตัว">
+    <rect x="3" y="3" width="234" height="294" fill="#59534b" stroke="#1c1612" stroke-width="5"/>
+    <path d="M8 8H232L8 292z" fill="#70695f"/>
+    <rect x="12" y="12" width="216" height="276" fill="none" stroke="#1c1612" stroke-width="2" opacity="0.45"/>
+    <circle cx="24" cy="24" r="4" fill="#3a352f" stroke="#1c1612" stroke-width="1.8"/>
+    <circle cx="216" cy="24" r="4" fill="#3a352f" stroke="#1c1612" stroke-width="1.8"/>
+    <defs><clipPath id="${clipId}"><path d="M22 0H218V280H22z"/></clipPath></defs>
+    <path d="M22 280V104Q22 28 120 28Q218 28 218 104V280z" fill="#2c2620" stroke="#1c1612" stroke-width="3.2"/>
+    <path d="M34 274V112Q34 46 120 46Q206 46 206 112V274z" fill="#383028"/>
+    <g clip-path="url(#${clipId})">${inkSilhouette}</g>
+  </svg>`;
+}
+
 const FLAG_ALIASES = Object.freeze({
   rebel: 'song',
 });

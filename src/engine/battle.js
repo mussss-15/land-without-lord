@@ -1078,6 +1078,9 @@ export function settleBattle(S, battleSpec, res) {
   S.home.arms = Math.min(S.home.arms, S.home.men);
   S.stats.dead += dead;
   S.stats[res.win ? 'wonN' : 'lostN']++;
+  if (res.win && (spec.trickUsed || Object.keys(spec.engine?.used || {}).length > 0)) {
+    S.stats.tricksWon = (S.stats.tricksWon || 0) + 1;
+  }
   clampVillageGuards(S);
   if (res.win) addPlayerXp(S, 'war', 1);
   maybeGainBattleScar(S, dead, menBefore, Boolean(res.win));

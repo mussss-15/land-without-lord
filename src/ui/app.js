@@ -164,6 +164,56 @@ export function createApp(rootEl, bundle) {
     globalThis.Sound?.unlock?.();
   }
 
+  let profileCache = null;
+
+  function getProfile() {
+    if (profileCache) return profileCache;
+    try {
+      const raw = localStorage.getItem(E.PROFILE_KEY);
+      profileCache = raw ? E.parseProfile(raw) : E.createDefaultProfile();
+    } catch {
+      profileCache = E.createDefaultProfile();
+    }
+    return profileCache;
+  }
+
+  function saveProfile(nextProfile) {
+    profileCache = E.normalizeProfile(nextProfile);
+    try {
+      const json = E.serializeProfile(profileCache);
+      localStorage.setItem(E.PROFILE_KEY, json);
+      idbPut(E.PROFILE_KEY, json);
+    } catch {
+      // ignore storage quota errors
+    }
+    return profileCache;
+  }
+
+  function syncProfile(opts = {}) {
+    if (!app.S) return null;
+    const res = E.syncProfileFromState(getProfile(), app.S, opts);
+    if (res.changed) {
+      saveProfile(res.profile);
+    }
+    if (res.newlyUnlockedAchievements.length > 0) {
+      app.runUnlockedAchievements ||= [];
+      for (const a of res.newlyUnlockedAchievements) {
+        if (!app.runUnlockedAchievements.includes(a.id)) {
+          app.runUnlockedAchievements.push(a.id);
+        }
+      }
+      if (!opts.silent) {
+        const first = res.newlyUnlockedAchievements[0];
+        const more = res.newlyUnlockedAchievements.length > 1 ? ` (+${res.newlyUnlockedAchievements.length - 1})` : '';
+        toast(`จารึกตราความสำเร็จ: ${first.title}${more}`);
+      }
+    } else if (res.newlyDiscoveredWarlords.length > 0 && !opts.silent) {
+      const w = res.newlyDiscoveredWarlords[0];
+      toast(`เปิดแฟ้มขุนศึก: ${w.th} (${w.faction})`);
+    }
+    return res;
+  }
+
   function save() {
     if (!app.S) return;
     clearTimeout(saveTimer);
@@ -173,6 +223,7 @@ export function createApp(rootEl, bundle) {
       localStorage.setItem(E.SAVE_KEY, json);
       idbPut(E.SAVE_KEY, json);
       app.lastSavedAt = Date.now();
+      syncProfile({ silent: app.screen === 'title' || app.screen === 'creator' });
     } catch (err) {
       console.error('Save failed:', err);
     }
@@ -195,6 +246,17 @@ export function createApp(rootEl, bundle) {
   }
 
   async function restoreFromBackupIfNeeded() {
+    if (!localStorage.getItem(E.PROFILE_KEY)) {
+      const profBak = await idbGet(E.PROFILE_KEY);
+      if (typeof profBak === 'string' && profBak.length > 0) {
+        try {
+          localStorage.setItem(E.PROFILE_KEY, profBak);
+          profileCache = E.parseProfile(profBak);
+        } catch {
+          // ignore
+        }
+      }
+    }
     if (localStorage.getItem(E.SAVE_KEY)) return;
     const backup = await idbGet(E.SAVE_KEY);
     if (typeof backup === 'string' && backup.length > 0) {
@@ -284,6 +346,8 @@ export function createApp(rootEl, bundle) {
     }
 
     const settingsHtml = app.hooks.renderSettings ? app.hooks.renderSettings(app) : '';
+    const compendiumHtml = app.hooks.renderCompendium ? app.hooks.renderCompendium(app) : '';
+    const compSum = E.getCompendiumSummary(getProfile());
 
     let continueLabel = '';
     if (hasValidSave) {
@@ -309,7 +373,7 @@ export function createApp(rootEl, bundle) {
             <div class="title-logo">${globalThis.UI.logo(64)}</div>
             <span data-flag="yuan" data-flag-size="32"></span>
           </div>
-          <p class="title-sub">ค.ศ. 1351–1353 · ลุ่มน้ำหวย ปลายราชวงศ์หยวน (ฉบับเดโม่)</p>
+          <p class="title-sub">บทที่ 1: ปฐมบทลุ่มน้ำหวย · ค.ศ. 1351–1353</p>
         </div>
         <div class="title-cover-foot">
           ${warnHtml}
@@ -320,9 +384,14 @@ export function createApp(rootEl, bundle) {
                 : ''
             }
             <button type="button" class="g-btn ${hasValidSave ? 'paper' : 'gold'} full-btn" id="btn-open-creator">เริ่มเส้นทางใหม่</button>
+            <button type="button" class="g-btn paper full-btn comp-lobby-btn" id="btn-open-compendium">
+              <span>หอจารึกแผ่นดิน</span>
+              <small>ขุนศึก ${compSum.warlordDiscovered}/${compSum.warlordTotal} · ตราความสำเร็จ ${compSum.achUnlocked}/${compSum.achTotal}</small>
+            </button>
           </div>
         </div>
         <div id="settings-host">${settingsHtml}</div>
+        <div id="compendium-host">${compendiumHtml}</div>
       </div>
     `;
     startFlagLoop(rootEl);
@@ -503,10 +572,11 @@ export function createApp(rootEl, bundle) {
 
     const tutorialHtml = app.hooks.renderTutorial ? app.hooks.renderTutorial(app) : '';
     const settingsHtml = app.hooks.renderSettings ? app.hooks.renderSettings(app) : '';
+    const compendiumHtml = app.hooks.renderCompendium ? app.hooks.renderCompendium(app) : '';
 
     if (S.activeBattle && app.hooks.renderWar) {
       stopFlagLoop();
-      rootEl.innerHTML = `${app.hooks.renderWar(app)}<div id="tut-host">${tutorialHtml}</div><div id="settings-host">${settingsHtml}</div>`;
+      rootEl.innerHTML = `${app.hooks.renderWar(app)}<div id="tut-host">${tutorialHtml}</div><div id="settings-host">${settingsHtml}</div><div id="compendium-host">${compendiumHtml}</div>`;
       app.hooks.mountWar?.(app);
       syncSeasonMusic(S);
       return;
@@ -541,6 +611,7 @@ export function createApp(rootEl, bundle) {
         ${overlayHtml}
         <div id="tut-host">${tutorialHtml}</div>
         <div id="settings-host">${settingsHtml}</div>
+        <div id="compendium-host">${compendiumHtml}</div>
       </div>
     `;
 
@@ -604,6 +675,8 @@ export function createApp(rootEl, bundle) {
     });
     E.startSeason(S, { eventsData: bundle.events });
     app.S = S;
+    app.runUnlockedAchievements = [];
+    app.compendiumOpen = false;
     app.tab = 'eco';
     app.subtab = { eco: 'jobs', army: 'forces' };
     app.mobilePanelOpen = false;
@@ -623,6 +696,9 @@ export function createApp(rootEl, bundle) {
     newGameConfirmPending = false;
     if (!silent) playSfx('page');
     app.S = res.state;
+    app.runUnlockedAchievements = [];
+    app.compendiumOpen = false;
+    syncProfile({ silent: true });
     app.tab = 'eco';
     app.subtab = { eco: 'jobs', army: 'forces' };
     app.mobilePanelOpen = false;
@@ -713,6 +789,10 @@ export function createApp(rootEl, bundle) {
     if (btn && btn.disabled) return;
 
     if (btn?.id === 'btn-settings' || app.settingsOpen) {
+      if (app.hooks.onClick?.(app, e, btn)) return;
+    }
+
+    if (btn?.id === 'btn-open-compendium' || app.compendiumOpen) {
       if (app.hooks.onClick?.(app, e, btn)) return;
     }
 
@@ -908,6 +988,9 @@ export function createApp(rootEl, bundle) {
 
   app.save = save;
   app.readSaved = readSaved;
+  app.getProfile = getProfile;
+  app.saveProfile = saveProfile;
+  app.syncProfile = syncProfile;
   app.setSessionActive = setSessionActive;
   app.bootResume = bootResume;
   app.toast = toast;
