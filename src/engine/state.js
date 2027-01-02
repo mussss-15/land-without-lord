@@ -1,11 +1,49 @@
 // สร้างเซฟเริ่มต้น, อัปเกรดเวอร์ชันเซฟ, และตรวจความถูกต้องของเซฟทั้งเกม
-import { C, CURRENT_VERSION, DIFFICULTIES, FORT, PLAYER_ORIGINS, TURN_PHASES } from './config.js';
+import {
+  C,
+  CURRENT_VERSION,
+  DIFFICULTIES,
+  ETHNICITIES,
+  FORT,
+  PLAYER_ORIGINS,
+  PLAYER_STANCES,
+  TURN_PHASES,
+} from './config.js';
 import { mulberry32 } from './rng.js';
 
 export { CURRENT_VERSION };
 
 export function seasonIndex(S) {
   return (S.year - 1351) * 4 + S.q;
+}
+
+export function createDefaultDutyState() {
+  return {
+    draftDone: false,
+    draftOutcome: null,
+    quotaDone: false,
+    quotaOutcome: null,
+    rebelDone: false,
+    rebelOutcome: null,
+  };
+}
+
+export function resolveEthnicityAndGender(opts = {}) {
+  const rawFace = typeof opts.face === 'string' && opts.face ? opts.face : '';
+  const faceParts = rawFace.split('-');
+  const rawEth = typeof opts.ethnicity === 'string' && opts.ethnicity ? opts.ethnicity : faceParts[0] || '';
+  const ethnicity = rawEth && ETHNICITIES[rawEth] ? rawEth : 'hans';
+  const gender =
+    opts.gender === 'f' || opts.gender === 'm'
+      ? opts.gender
+      : rawFace.endsWith('-f')
+        ? 'f'
+        : 'm';
+  return {
+    ethnicity,
+    gender,
+    face: `${ethnicity}-${gender}`,
+  };
 }
 
 export function createDefaultVillages() {
@@ -70,14 +108,7 @@ export function createInitialState(seed = 1, opts = {}) {
   const camp = 48 + Math.round(r() * 10);
 
   const difficulty = DIFFICULTIES.includes(opts.difficulty) ? opts.difficulty : 'normal';
-  const rawFace = typeof opts.face === 'string' && opts.face ? opts.face : '';
-  const gender =
-    opts.gender === 'f' || opts.gender === 'm'
-      ? opts.gender
-      : rawFace.endsWith('-f')
-        ? 'f'
-        : 'm';
-  const face = rawFace || (gender === 'f' ? 'hans-f' : 'hans-m');
+  const { ethnicity, gender, face } = resolveEthnicityAndGender(opts);
   const originKey = opts.origin && PLAYER_ORIGINS[opts.origin] ? opts.origin : 'none';
   const origin = PLAYER_ORIGINS[originKey];
   const bonus = origin.initBonus || {};
@@ -107,6 +138,7 @@ export function createInitialState(seed = 1, opts = {}) {
 
     player: {
       name: playerName,
+      ethnicity,
       gender,
       face,
       origin: originKey,
@@ -116,6 +148,7 @@ export function createInitialState(seed = 1, opts = {}) {
       stats: { ...origin.baseStats },
       xp: { war: 0, admin: 0, trade: 0, diplo: 0 },
       rank: 'r1',
+      stance: 'independent',
       path: 'neutral',
       milestones: [{ y: 1351, q: 0, text: `รับตำแหน่งนายด่านประจำ${homeName}` }],
       fledCount: 0,
@@ -179,6 +212,11 @@ export function createInitialState(seed = 1, opts = {}) {
       raided: false,
       lastRaid: null,
       villages: createDefaultVillages(),
+      choiceQueue: [],
+      lastChoiceOutcome: null,
+      choiceHistory: {},
+      dutyState: createDefaultDutyState(),
+      pendingWorldDispatches: [],
     },
 
     officers: {
@@ -333,7 +371,16 @@ export function migrateSave(raw) {
     base.local.lastRaid = raw.lastRaid ? structuredClone(raw.lastRaid) : null;
 
     if (raw.crisis === 'refugee') {
-      base.crisis = { on: 'refugee', n: base.local.crowd };
+      const t = seasonIndex(base);
+      base.local.choiceQueue.push({
+        instanceId: `refugee-wave@${t}`,
+        id: 'refugee-wave',
+        seasonT: t,
+        mandatory: true,
+        deferred: false,
+        params: { crowd: base.local.crowd },
+      });
+      base.crisis = null;
     }
 
     base.stats.dead = raw.dead ?? 0;
@@ -350,7 +397,7 @@ export function migrateSave(raw) {
       : { ok: false, error: 'validation-failed', issues: check.issues, state: null };
   }
 
-  // version === 2 หรือ 3: เติมฟิลด์ที่อาจขาดโดยไม่ทับค่าเดิม
+  // version === 2, 3, หรือ 4: เติมฟิลด์ที่อาจขาดโดยไม่ทับค่าเดิม
   const defaults = createInitialState(raw.seed ?? 1);
   const merged = deepMergeDefaults(defaults, raw);
   if (version === 2) {
@@ -363,6 +410,66 @@ export function migrateSave(raw) {
       merged.local.campCleared = true;
     }
   }
+
+  // v3 -> v4: แตก ethnicity จาก raw.player.face เพื่อไม่ให้ deepMergeDefaults ทับเป็น hans
+  const resolvedAppearance = resolveEthnicityAndGender({
+    ethnicity: raw.player?.ethnicity,
+    gender: raw.player?.gender,
+    face: raw.player?.face,
+  });
+  merged.player.ethnicity = resolvedAppearance.ethnicity;
+  merged.player.gender = resolvedAppearance.gender;
+  merged.player.face = resolvedAppearance.face;
+
+  // แปลง path เดิม -> stance (Single Source of Truth) และ sync path ให้ตรงกัน
+  if (raw.player?.stance && PLAYER_STANCES[raw.player.stance]) {
+    merged.player.stance = raw.player.stance;
+  } else if (raw.player?.path === 'loyal') {
+    merged.player.stance = 'court_aligned';
+  } else if (raw.player?.path === 'rebel') {
+    merged.player.stance = 'defiant';
+  } else {
+    merged.player.stance = 'independent';
+  }
+  merged.player.path =
+    merged.player.stance === 'court_aligned'
+      ? 'loyal'
+      : merged.player.stance === 'defiant'
+        ? 'rebel'
+        : 'neutral';
+
+  // แปลง legacy refugee crisis -> choiceQueue (plain data)
+  if (!Array.isArray(merged.local.choiceQueue)) {
+    merged.local.choiceQueue = [];
+  }
+  if (!merged.local.choiceHistory || typeof merged.local.choiceHistory !== 'object' || Array.isArray(merged.local.choiceHistory)) {
+    merged.local.choiceHistory = {};
+  }
+  if (!merged.local.dutyState || typeof merged.local.dutyState !== 'object') {
+    merged.local.dutyState = createDefaultDutyState();
+  }
+  if (!Array.isArray(merged.local.pendingWorldDispatches)) {
+    merged.local.pendingWorldDispatches = [];
+  }
+  if (raw.crisis?.on === 'refugee') {
+    const t = seasonIndex(merged);
+    const iid = `refugee-wave@${t}`;
+    if (!merged.local.choiceQueue.some(x => x.instanceId === iid)) {
+      merged.local.choiceQueue.unshift({
+        instanceId: iid,
+        id: 'refugee-wave',
+        seasonT: t,
+        mandatory: true,
+        deferred: false,
+        params: { crowd: merged.local.crowd || raw.crisis.n || 0 },
+      });
+    }
+    merged.crisis = null;
+  } else if (raw.turnPhase === 'two-envoys' && merged.crisis?.on === 'two-envoys') {
+    merged.crisis.askRice = merged.crisis.askRice ?? merged.crisis.rice ?? 0;
+    merged.crisis.askMen = merged.crisis.askMen ?? merged.crisis.men ?? 0;
+  }
+
   merged.v = CURRENT_VERSION;
   const check = validateSave(merged);
   return check.ok
@@ -435,8 +542,36 @@ export function validateSave(S) {
   if (!Array.isArray(S.pendingBattles)) issues.push('pendingBattles must be array');
   if (!Array.isArray(S.log)) issues.push('log must be array');
 
+  if (S.player) {
+    if (!S.player.ethnicity || !ETHNICITIES[S.player.ethnicity]) {
+      issues.push(`invalid player.ethnicity: ${S.player.ethnicity}`);
+    }
+    if (S.player.gender !== 'm' && S.player.gender !== 'f') {
+      issues.push(`invalid player.gender: ${S.player.gender}`);
+    }
+    if (!S.player.stance || !PLAYER_STANCES[S.player.stance]) {
+      issues.push(`invalid player.stance: ${S.player.stance}`);
+    }
+  }
+
   if (S.local && !Array.isArray(S.local.villages)) {
     issues.push('local.villages must be array');
+  }
+
+  if (S.local) {
+    if (!Array.isArray(S.local.choiceQueue)) {
+      issues.push('local.choiceQueue must be array');
+    } else {
+      for (let i = 0; i < S.local.choiceQueue.length; i++) {
+        const item = S.local.choiceQueue[i];
+        if (!item || typeof item !== 'object' || typeof item.instanceId !== 'string' || typeof item.id !== 'string') {
+          issues.push(`local.choiceQueue[${i}] must have string instanceId and id`);
+        }
+      }
+    }
+    if (!S.local.dutyState || typeof S.local.dutyState !== 'object' || Array.isArray(S.local.dutyState)) {
+      issues.push('local.dutyState must be object');
+    }
   }
 
   if (S.officers && Array.isArray(S.officers.list)) {

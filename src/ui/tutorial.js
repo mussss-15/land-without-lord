@@ -44,8 +44,16 @@ export function pickTutorialKey(app) {
     return null;
   }
 
-  // ไม่ซ้อนทับหน้าอีเวนท์ใหญ่ วิกฤต หรือม้วนสรุปสิ้นฤดู
-  if (S.events?.activeModal || S.crisis || S.turnPhase === 'report') return null;
+  // ไม่ซ้อนทับหน้าอีเวนท์ใหญ่ อีเวนท์ทางเลือก วิกฤต หรือม้วนสรุปสิ้นฤดู
+  if (
+    S.events?.activeModal ||
+    S.local?.lastChoiceOutcome ||
+    (S.turnPhase === 'play' && E.getActiveChoiceInstance(S)) ||
+    S.crisis ||
+    S.turnPhase === 'report'
+  ) {
+    return null;
+  }
   if (app.tab === 'profile' || app.tab === 'end-confirm') return null;
 
   // แท็บทัพปี 2+: แผนที่ห้าหมู่บ้าน และนายทัพเมื่อมาร่วมทัพแล้ว

@@ -19,6 +19,7 @@ import {
   startBattleEngine,
 } from './battle.js';
 import { getDueRumors, triggerSeasonEvent } from './events.js';
+import { enqueueSeasonChoices, resolveRemainingMandatoryChoices } from './choices.js';
 import {
   checkFirstOfficer,
   recordArmyHungry,
@@ -27,7 +28,7 @@ import {
 } from './officers.js';
 import { recordMilestone, updatePlayerPath } from './player.js';
 import { mulberry32, r01 } from './rng.js';
-import { seasonIndex } from './state.js';
+import { createDefaultDutyState, seasonIndex } from './state.js';
 import { clampVillageGuards, stepVillageRevolts, stepVillageTrustAndJoin } from './villages.js';
 
 function computeOrdersMax(S) {
@@ -50,19 +51,26 @@ export function startSeason(S, opts = {}) {
   S.activeBattle = null;
 
   const t = seasonIndex(S);
+  const legacySliders = Boolean(opts.legacySliders);
 
   // 1. ตั้งค่ารายปี (เฉพาะใบไม้ผลิ q === 0)
   if (S.q === 0) {
     if (S.done > 0 && S.player) {
       S.player.age = (S.player.age || 24) + 1;
     }
+    S.local.dutyState = createDefaultDutyState();
+    if (!legacySliders) {
+      S.local.send = 0;
+      S.local.draft = 0;
+      S.local.sendR = 0;
+    }
     if (S.year >= 1352) {
       const y = Math.min(FORT.dry.length - 1, S.year - 1351);
       S.home.dry = r01(S.seed, S.done, 9) < FORT.dry[y];
       S.local.quotaDue = R(people(S) * FORT.quota);
       S.local.draftDue = R(people(S) * FORT.draft);
-      S.local.send = S.local.quotaDue;
-      S.local.draft = S.local.draftDue;
+      S.local.send = legacySliders ? S.local.quotaDue : 0;
+      S.local.draft = legacySliders ? S.local.draftDue : 0;
       S.local.sentQuota = 0;
       S.local.sentDraft = 0;
       S.local.sentR = 0;
@@ -118,12 +126,17 @@ export function startSeason(S, opts = {}) {
         FORT.wave[y] * (1 - FORT.waveSpread + r01(S.seed, S.done, 3) * (FORT.waveSpread * 2)),
       );
     }
-    S.crisis = { on: 'refugee', n: S.local.crowd };
+    S.crisis = legacySliders ? { on: 'refugee', n: S.local.crowd } : null;
   }
 
   if (S.q === 2 && S.year >= 1352) {
     S.local.rebelDue = R(people(S) * FORT.rebelAsk);
     S.local.sendR = 0;
+  }
+
+  // 4.5 อีเวนท์ทางเลือก (Choice Events) — แทนที่สไลเดอร์เก่าทั้งหมดเมื่ออยู่ในโหมด Choice
+  if (!legacySliders) {
+    enqueueSeasonChoices(S);
   }
 
   // 5. ตรวจนายทัพ (ปี 2+ และทหาร >= 100; ปี 1354+ ป้อมมีทหาร >= 180 มีคนที่สอง)
@@ -134,6 +147,7 @@ export function startSeason(S, opts = {}) {
     eventModal: S.events.activeModal,
     eventResult,
     crisis: S.crisis,
+    choiceQueue: S.local.choiceQueue || [],
     newOfficer,
   };
 }
@@ -148,6 +162,11 @@ export function beginEndSeason(S, opts = {}) {
       activeBattle: S.activeBattle,
       crisis: S.crisis,
     };
+  }
+
+  // ป้องกันบอท/เทสข้ามเรื่องบังคับในโหมด Choice
+  if (!opts.legacySliders) {
+    resolveRemainingMandatoryChoices(S);
   }
 
   // ข้อ 7-10: ก่อสร้าง นา/แล้ง ข้าว 3 เดือน ภาษี ส่วยหยวน เกณฑ์ ฟืน ฎีกา

@@ -155,10 +155,17 @@ export function calendar(S, o = {}) {
   const seasonHarvests = [0, 1, 2, 3].map(q =>
     q === S.q ? crop(S) : fullCropForSeason(S, q),
   );
-  const plannedQuota =
-    S.q < 3 && !S.local.sentQuota
-      ? S.local.send + (S.year >= 1352 && !S.local.sentR ? S.local.sendR : 0)
+  const ds = S.local.dutyState || {};
+  const qList = S.local.choiceQueue || [];
+  const legacyQuota =
+    !ds.quotaDone && S.local.send > 0 && !qList.some(x => x.id === 'yuan-tax-envoy')
+      ? S.local.send
       : 0;
+  const legacyRebel =
+    S.year >= 1352 && !ds.rebelDone && !S.local.sentR && S.local.sendR > 0 && !qList.some(x => x.id === 'rebel-grain-ask')
+      ? S.local.sendR
+      : 0;
+  const plannedQuota = S.q < 3 && !S.local.sentQuota ? legacyQuota + legacyRebel : 0;
   return months(S, a, a + 11, seasonHarvests[S.q], {
     quota: plannedQuota,
     seasonHarvests,
@@ -209,10 +216,14 @@ export function forecast(S) {
   }
   const z = months(S, a, a + 2, h, { cap: capAfterBuild });
   let storeAfter = z.store;
+  const ds = S.local.dutyState || {};
+  const qList = S.local.choiceQueue || [];
   if (S.q === 2) {
-    const sentQuota = R(Math.min(S.local.send, storeAfter));
-    storeAfter -= sentQuota;
-    if (S.year >= 1352) {
+    if (!ds.quotaDone && S.local.send > 0 && !qList.some(x => x.id === 'yuan-tax-envoy')) {
+      const sentQuota = R(Math.min(S.local.send, storeAfter));
+      storeAfter -= sentQuota;
+    }
+    if (S.year >= 1352 && !ds.rebelDone && S.local.sendR > 0 && !qList.some(x => x.id === 'rebel-grain-ask')) {
       const sentRebel = R(Math.min(S.local.sendR, storeAfter));
       storeAfter -= sentRebel;
     }
@@ -458,9 +469,18 @@ export function admit(S, n, strong = false) {
 }
 
 export function askList(S) {
+  const ds = S.local.dutyState || {};
+  const quotaOk =
+    ds.quotaOutcome === 'full' ||
+    ds.quotaOutcome === 'silver_comp' ||
+    S.local.sentQuota >= S.local.quotaDue;
+  const draftOk =
+    ds.draftOutcome === 'full' ||
+    ds.draftOutcome === 'bribe_half' ||
+    S.local.sentDraft >= S.local.draftDue;
   return [
-    ['ส่งข้าวส่วยครบ', S.local.sentQuota >= S.local.quotaDue],
-    ['ส่งคนขุดแม่น้ำครบ', S.local.sentDraft >= S.local.draftDue],
+    ['ส่งข้าวส่วยครบ', quotaOk],
+    ['ส่งคนขุดแม่น้ำครบ', draftOk],
     ['ปราบโจรได้', Boolean(S.local.campCleared || S.stats.won)],
     ['มีรั้วและหอ', Boolean((S.home.built.fence || S.home.built.earthwall) && S.home.built.tower)],
   ];
@@ -645,22 +665,26 @@ export function resolveSeasonEconomy(S) {
   }
 
   if (S.q === 2) {
-    const n = R(Math.min(S.local.send, S.home.store));
-    S.home.store -= n;
-    S.local.sentQuota = n;
-    rep.sent = n;
-    S.factions.yuan.affinity = cut(
-      S.factions.yuan.affinity + (n / Math.max(1, S.local.quotaDue) - 0.8) * 40,
-      0,
-      100,
-    );
-    addLog(S, n >= S.local.quotaDue ? 'quota-full' : 'quota-short', {
-      n,
-      miss: Math.max(0, S.local.quotaDue - n),
-    });
+    if (S.local.dutyState?.quotaDone) {
+      rep.sent = S.local.sentQuota || 0;
+    } else {
+      const n = R(Math.min(S.local.send, S.home.store));
+      S.home.store -= n;
+      S.local.sentQuota = n;
+      rep.sent = n;
+      S.factions.yuan.affinity = cut(
+        S.factions.yuan.affinity + (n / Math.max(1, S.local.quotaDue) - 0.8) * 40,
+        0,
+        100,
+      );
+      addLog(S, n >= S.local.quotaDue ? 'quota-full' : 'quota-short', {
+        n,
+        miss: Math.max(0, S.local.quotaDue - n),
+      });
+    }
   }
 
-  if (S.q === 0) {
+  if (S.q === 0 && !S.local.dutyState?.draftDone) {
     const pplBefore = people(S);
     const n = cut(R(S.local.draft), 0, Math.max(0, S.home.civ));
     S.local.sentDraft = n;
@@ -780,30 +804,34 @@ export function resolvePostFoodEconomy(S, rep) {
   }
 
   if (S.q === 2) {
-    const n = R(Math.min(S.local.sendR, S.home.store));
-    S.home.store -= n;
-    S.local.sentR = n;
-    rep.sentRebel = n;
-    const f = n / Math.max(1, S.local.rebelDue);
-    S.local.rebelAffinity = cut(S.local.rebelAffinity + (f - 0.55) * 45, 0, 100);
-    if (f > 0.5) {
-      S.factions.yuan.affinity = cut(S.factions.yuan.affinity - 14 * f, 0, 100);
-    }
-    if (S.local.sentQuota > S.local.quotaDue * 0.5) {
-      S.local.rebelAffinity = cut(S.local.rebelAffinity - 6, 0, 100);
-    }
-    if (S.local.rebelDue > 0) {
-      if (n >= S.local.rebelDue) {
-        addLog(S, 'rebel-sent', { n });
-      } else {
-        addLog(S, 'rebel-short', { n: S.local.rebelDue, set: n });
+    if (S.local.dutyState?.rebelDone) {
+      rep.sentRebel = S.local.sentR || 0;
+    } else {
+      const n = R(Math.min(S.local.sendR, S.home.store));
+      S.home.store -= n;
+      S.local.sentR = n;
+      rep.sentRebel = n;
+      const f = n / Math.max(1, S.local.rebelDue);
+      S.local.rebelAffinity = cut(S.local.rebelAffinity + (f - 0.55) * 45, 0, 100);
+      if (f > 0.5) {
+        S.factions.yuan.affinity = cut(S.factions.yuan.affinity - 14 * f, 0, 100);
       }
-    }
+      if (S.local.sentQuota > S.local.quotaDue * 0.5) {
+        S.local.rebelAffinity = cut(S.local.rebelAffinity - 6, 0, 100);
+      }
+      if (S.local.rebelDue > 0) {
+        if (n >= S.local.rebelDue) {
+          addLog(S, 'rebel-sent', { n });
+        } else {
+          addLog(S, 'rebel-short', { n: S.local.rebelDue, set: n });
+        }
+      }
 
-    if (S.local.sentQuota > S.local.quotaDue * 0.5 && S.local.sentR > S.local.rebelDue * 0.5) {
-      S.factions.yuan.affinity = Math.min(S.factions.yuan.affinity, FORT.bothCap);
-      S.local.rebelAffinity = Math.min(S.local.rebelAffinity, FORT.bothCap);
-      S.stats.usedTwoBooks = true;
+      if (S.local.sentQuota > S.local.quotaDue * 0.5 && S.local.sentR > S.local.rebelDue * 0.5) {
+        S.factions.yuan.affinity = Math.min(S.factions.yuan.affinity, FORT.bothCap);
+        S.local.rebelAffinity = Math.min(S.local.rebelAffinity, FORT.bothCap);
+        S.stats.usedTwoBooks = true;
+      }
     }
   }
 

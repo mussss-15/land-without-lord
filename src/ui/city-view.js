@@ -86,16 +86,24 @@ export function renderCityScene(S) {
   }).svg;
 }
 
+function pinSpec(m) {
+  if (m?.isChoice) {
+    const pos = Array.isArray(m.pos) ? m.pos : [195, 290];
+    return [pos[0], pos[1], m.icon || 'star'];
+  }
+  return PIN_MAP[m?.on] || null;
+}
+
 // คัดหมุดไม่เกิน 5 หมุดและตรวจกรอบสี่เหลี่ยมไม่ให้ทับซ้อนกันบนจอ 360px
 export function visiblePins(S) {
   const list = matters(S);
   const picked = [];
   for (const m of list) {
-    const p = PIN_MAP[m.on];
+    const p = pinSpec(m);
     if (!p) continue;
     const tooClose = picked.some(other => {
-      const q = PIN_MAP[other.on];
-      return Math.abs(p[0] - q[0]) < 88 && Math.abs(p[1] - q[1]) < 66;
+      const q = pinSpec(other);
+      return q && Math.abs(p[0] - q[0]) < 88 && Math.abs(p[1] - q[1]) < 66;
     });
     if (tooClose) continue;
     picked.push(m);
@@ -108,7 +116,10 @@ export function renderCityView(S, bundle) {
   const pins = visiblePins(S);
   const pinsHtml = pins
     .map(m => {
-      const p = PIN_MAP[m.on];
+      const p = pinSpec(m);
+      if (m.isChoice) {
+        return `<button type="button" class="pin choice-pin${m.hot ? ' now' : ''}" data-choice-open="${m.instanceId}" style="left:${(p[0] / 3.9).toFixed(2)}%;top:${(p[1] / 4.8).toFixed(2)}%"><i>${icon(p[2], 22)}</i><span>${m.pin || 'เรื่องรอตัดสิน'}</span></button>`;
+      }
       const entry = formatEntry(bundle, m.isCrisis ? 'crisis' : 'matter', m.on, m.v, { year: S.year });
       const label = entry?.pin || m.on;
       return `<button type="button" class="pin${m.hot ? ' now' : ''}" data-matter="${m.on}" style="left:${(p[0] / 3.9).toFixed(2)}%;top:${(p[1] / 4.8).toFixed(2)}%"><i>${icon(p[2], 22)}</i><span>${label}</span></button>`;

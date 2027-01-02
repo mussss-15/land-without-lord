@@ -291,7 +291,7 @@ export function playBotRun(botName, seed, opts = {}) {
   const eventsData = opts.eventsData || null;
 
   const S = E.createInitialState(seed);
-  E.startSeason(S, { eventsData });
+  E.startSeason(S, { eventsData, legacySliders: true });
   const trace = [];
 
   for (let turn = 0; turn < E.FORT.act1Seasons; turn++) {
@@ -307,7 +307,7 @@ export function playBotRun(botName, seed, opts = {}) {
     }
 
     // ปิดฤดู
-    E.beginEndSeason(S, { warEngine: WarEngine, disableGen, eventsData });
+    E.beginEndSeason(S, { warEngine: WarEngine, disableGen, eventsData, legacySliders: true });
 
     // เล่นศึกเชิงรับทุกกองในคิว
     if (S.turnPhase === 'end-battles') {
@@ -348,7 +348,7 @@ export function playBotRun(botName, seed, opts = {}) {
       });
     }
 
-    const adv = E.advanceToNextSeason(S, { eventsData });
+    const adv = E.advanceToNextSeason(S, { eventsData, legacySliders: true });
     if (adv.finished) break;
   }
 

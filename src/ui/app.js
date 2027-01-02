@@ -5,6 +5,8 @@ import { formatEntry, formatLogLine } from '../content/loader.js';
 import { applyPlayerNameText, renderHudBar, renderTopShell } from './hud.js';
 import { renderCityView, syncSeasonMusic } from './city-view.js';
 import {
+  ETHNICITY_OPTIONS,
+  GENDER_OPTIONS,
   icon,
   PLAYER_PRESETS,
   previewPlayerPortrait,
@@ -42,16 +44,15 @@ export function createApp(rootEl, bundle) {
       difficulty: 'normal',
       playerName: 'เฉินอี้',
       homeName: 'บ้านหินขาว',
-      face: 'hans-m',
+      ethnicity: 'hans',
       gender: 'm',
+      face: 'hans-m',
       origin: 'guard',
       relief: 0,
       deal: ['rice', 0],
       amt: 0,
       rec: 0,
       hire: 10,
-      admitN: 0,
-      admitStrong: false,
       envoys: { yuanRice: 0, yuanMen: 0, rebelRice: 0, rebelMen: 0 },
       eventStep: 0,
     },
@@ -283,7 +284,10 @@ export function createApp(rootEl, bundle) {
     }
 
     const originMeta = E.getOriginMeta(app.draft.origin);
-    const previewSvg = previewPlayerPortrait({ face: app.draft.face, look: 'r1', stage: 0 });
+    const ethMeta = E.getEthnicityMeta(app.draft.ethnicity);
+    const faceId = `${app.draft.ethnicity || 'hans'}-${app.draft.gender || 'm'}`;
+    app.draft.face = faceId;
+    const previewSvg = previewPlayerPortrait({ face: faceId, look: 'r1', stage: 0 });
     const settingsHtml = app.hooks.renderSettings ? app.hooks.renderSettings(app) : '';
 
     let continueLabel = '';
@@ -332,11 +336,22 @@ export function createApp(rootEl, bundle) {
           </div>
 
           <div class="creator-sec">
-            <b>เชื้อสายและรูปลักษณ์</b>
-            <div class="preset-grid">
-              ${PLAYER_PRESETS.map(
-                p =>
-                  `<button type="button" class="preset-btn" data-face="${p.id}" aria-pressed="${app.draft.face === p.id}">${p.th}</button>`,
+            <b>เชื้อสาย</b>
+            <div class="eth-grid" role="group" aria-label="เลือกเชื้อสาย">
+              ${ETHNICITY_OPTIONS.map(
+                e =>
+                  `<button type="button" class="preset-btn" data-ethnicity="${e.id}" aria-pressed="${app.draft.ethnicity === e.id}">${e.th}</button>`,
+              ).join('')}
+            </div>
+            <p class="creator-eth-note" id="creator-eth-note">${ethMeta.desc}</p>
+          </div>
+
+          <div class="creator-sec">
+            <b>เพศ</b>
+            <div class="gender-grid" role="group" aria-label="เลือกเพศ">
+              ${GENDER_OPTIONS.map(
+                g =>
+                  `<button type="button" class="preset-btn" data-gender="${g.id}" aria-pressed="${app.draft.gender === g.id}">${g.th}</button>`,
               ).join('')}
             </div>
           </div>
@@ -487,13 +502,17 @@ export function createApp(rootEl, bundle) {
     unlockAudio();
     playSfx('drumroll');
     const seed = 1 + Math.floor(Math.random() * 9999);
-    const preset = PLAYER_PRESETS.find(p => p.id === app.draft.face) || PLAYER_PRESETS[0];
+    const ethnicity = E.ETHNICITIES[app.draft.ethnicity] ? app.draft.ethnicity : 'hans';
+    const gender = app.draft.gender === 'f' ? 'f' : 'm';
+    const faceId = `${ethnicity}-${gender}`;
+    app.draft.face = faceId;
     const S = E.createInitialState(seed, {
       difficulty: app.draft.difficulty,
       playerName: app.draft.playerName || 'เฉินอี้',
       homeName: app.draft.homeName || 'บ้านหินขาว',
-      face: preset.id,
-      gender: preset.gender,
+      ethnicity,
+      gender,
+      face: faceId,
       origin: app.draft.origin || 'guard',
     });
     E.startSeason(S, { eventsData: bundle.events });
@@ -619,12 +638,31 @@ export function createApp(rootEl, bundle) {
       return;
     }
 
+    if (btn?.dataset.ethnicity && E.ETHNICITIES[btn.dataset.ethnicity]) {
+      newGameConfirmPending = false;
+      app.draft.ethnicity = btn.dataset.ethnicity;
+      app.draft.face = `${app.draft.ethnicity}-${app.draft.gender}`;
+      playSfx('click');
+      render();
+      return;
+    }
+
+    if (btn?.dataset.gender && (btn.dataset.gender === 'm' || btn.dataset.gender === 'f')) {
+      newGameConfirmPending = false;
+      app.draft.gender = btn.dataset.gender;
+      app.draft.face = `${app.draft.ethnicity}-${app.draft.gender}`;
+      playSfx('click');
+      render();
+      return;
+    }
+
     if (btn?.dataset.face) {
       newGameConfirmPending = false;
       const preset = PLAYER_PRESETS.find(p => p.id === btn.dataset.face);
       if (preset) {
-        app.draft.face = preset.id;
+        app.draft.ethnicity = preset.ethnicity;
         app.draft.gender = preset.gender;
+        app.draft.face = preset.id;
         playSfx('click');
         render();
       }
@@ -667,6 +705,16 @@ export function createApp(rootEl, bundle) {
     }
 
     if (!app.S) return;
+
+    if (btn?.dataset.choiceOpen) {
+      if (E.openDeferredChoice(app.S, btn.dataset.choiceOpen)) {
+        playSfx('page');
+        app.mobilePanelOpen = false;
+        save();
+        render();
+      }
+      return;
+    }
 
     if (btn?.id === 'btn-player-profile') {
       playSfx('page');
@@ -714,7 +762,7 @@ export function createApp(rootEl, bundle) {
     if (btn?.dataset.matter) {
       playSfx('page');
       const id = btn.dataset.matter;
-      if (id === 'refugee' || id === 'two-envoys') {
+      if (id === 'two-envoys') {
         app.tab = 'crisis';
         app.mobilePanelOpen = true;
         render();
@@ -728,13 +776,6 @@ export function createApp(rootEl, bundle) {
     }
 
     if (btn?.id === 'btn-end-season') {
-      if (app.S.crisis?.on === 'refugee') {
-        app.tab = 'crisis';
-        app.mobilePanelOpen = true;
-        render();
-        toast('ต้องลงตราสั่งเรื่องคนอพยพก่อนจบฤดู');
-        return;
-      }
       playSfx('page');
       app.tab = 'end-confirm';
       app.mobilePanelOpen = true;

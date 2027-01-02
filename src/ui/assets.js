@@ -1,5 +1,5 @@
 // ตัวเรียกภาพและธงโบก 4 เฟรมจาก game-kit (ห้ามวาดภาพใหม่ถ้ามีใน catalog.json)
-import { playerAgeStage, playerLookForContext } from '../engine/index.js';
+import { ETHNICITIES, playerAgeStage, playerLookForContext } from '../engine/index.js';
 
 export const RANK_LABELS = Object.freeze({
   r0: 'ก่อนรับตำแหน่ง',
@@ -21,15 +21,22 @@ export const RANK_LABELS = Object.freeze({
   hermit: 'ปลีกวิเวก',
 });
 
+export const ETHNICITY_OPTIONS = Object.freeze(Object.values(ETHNICITIES));
+
+export const GENDER_OPTIONS = Object.freeze([
+  { id: 'm', th: 'ชาย' },
+  { id: 'f', th: 'หญิง' },
+]);
+
 export const PLAYER_PRESETS = Object.freeze([
-  { id: 'hans-m', th: 'ฮั่นใต้ ชาย', gender: 'm' },
-  { id: 'hans-f', th: 'ฮั่นใต้ หญิง', gender: 'f' },
-  { id: 'hann-m', th: 'ฮั่นเหนือ ชาย', gender: 'm' },
-  { id: 'hann-f', th: 'ฮั่นเหนือ หญิง', gender: 'f' },
-  { id: 'semu-m', th: 'เซ่อมู่ ชาย', gender: 'm' },
-  { id: 'semu-f', th: 'เซ่อมู่ หญิง', gender: 'f' },
-  { id: 'mong-m', th: 'มองโกล ชาย', gender: 'm' },
-  { id: 'mong-f', th: 'มองโกล หญิง', gender: 'f' },
+  { id: 'hans-m', th: 'ฮั่นใต้ ชาย', ethnicity: 'hans', gender: 'm' },
+  { id: 'hans-f', th: 'ฮั่นใต้ หญิง', ethnicity: 'hans', gender: 'f' },
+  { id: 'hann-m', th: 'ฮั่นเหนือ ชาย', ethnicity: 'hann', gender: 'm' },
+  { id: 'hann-f', th: 'ฮั่นเหนือ หญิง', ethnicity: 'hann', gender: 'f' },
+  { id: 'semu-m', th: 'เซ่อมู่ ชาย', ethnicity: 'semu', gender: 'm' },
+  { id: 'semu-f', th: 'เซ่อมู่ หญิง', ethnicity: 'semu', gender: 'f' },
+  { id: 'mong-m', th: 'มองโกล ชาย', ethnicity: 'mong', gender: 'm' },
+  { id: 'mong-f', th: 'มองโกล หญิง', ethnicity: 'mong', gender: 'f' },
 ]);
 
 const NPC_JOB_OVERRIDES = Object.freeze({
@@ -88,8 +95,17 @@ export function npcPortrait(role, seed, expr = 'neutral') {
   };
 }
 
+const FLAG_ALIASES = Object.freeze({
+  rebel: 'song',
+});
+
 export function flagSvg(id, frame = 0, size = 40) {
-  return globalThis.UI.flag(id, frame % 4, size);
+  const key = FLAG_ALIASES[id] || id || 'us';
+  try {
+    return globalThis.UI.flag(key, frame % 4, size);
+  } catch {
+    return globalThis.UI.flag('us', frame % 4, size);
+  }
 }
 
 // ธงโบก 4 เฟรม สลับทุก 190ms และหยุดนิ่งเมื่อผู้เล่นตั้งลดการเคลื่อนไหว (KIT.md ข้อ 5)

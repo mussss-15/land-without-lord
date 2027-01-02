@@ -207,6 +207,11 @@ test('Task 12: tutorial keys match catalog.json (6 keys + hand.svg) and respect 
   let S = E.createInitialState(7, { difficulty: 'easy', name: 'ทดสอบ' });
   E.startSeason(S, { eventsData: loadBundle().events });
 
+  // Active choice modal suppresses tutorial card until deferred/resolved
+  assert.ok(E.getActiveChoiceInstance(S), 'Spring 1351 starts with active yuan-corvee choice');
+  assert.equal(pickTutorialKey({ S, tab: 'eco', mobilePanelOpen: false }), null);
+  E.deferActiveChoice(S, E.getActiveChoiceInstance(S).instanceId);
+
   // First encounter in city -> city, then season
   assert.equal(pickTutorialKey({ S, tab: 'eco', mobilePanelOpen: false }), 'city');
   S.tutorial.seen.push('city');
@@ -244,16 +249,57 @@ test('Task 12: tutorial keys match catalog.json (6 keys + hand.svg) and respect 
   assert.equal(pickTutorialKey({ S, tab: 'army' }), null);
 });
 
-test('Task 12: full 12-season Fort playthrough with save/reload across every turnPhase (including mid-battle & t=11)', () => {
+test('Task 12: full 12-season Fort playthrough with Choice Events + save/reload across every turnPhase (including mid-outcome, mid-battle & t=11)', () => {
   const warEngine = loadWarEngine();
   const bundle = loadBundle();
 
-  let S = E.createInitialState(4, { difficulty: 'normal', name: 'ป้อมหินขาว' });
+  let S = E.createInitialState(4, { difficulty: 'normal', name: 'ป้อมหินขาว', ethnicity: 'semu', gender: 'f' });
   const eventsSeen = [];
   const rumorsSeen = [];
   let testedMidBattleReload = false;
   let testedCloseBattleReload = false;
+  let testedMidOutcomeReload = false;
   let sawTwoEnvoys = false;
+
+  const resolveSeasonChoices = () => {
+    let guard = 0;
+    while (guard++ < 6 && S.local.choiceQueue.length > 0) {
+      const inst = S.local.choiceQueue[0];
+      const v = E.getChoiceView(S, inst);
+      let pick = null;
+      if (inst.id === 'refugee-wave') {
+        pick = v.options.find(o => o.id === 'admit-fit' && !o.disabled) || v.options.find(o => o.id === 'open-all' && !o.disabled);
+      } else if (inst.id === 'yuan-corvee') {
+        pick = v.options.find(o => o.id === 'full' && !o.disabled) || v.options.find(o => o.id === 'bribe_half' && !o.disabled);
+      } else if (inst.id === 'yuan-tax-envoy') {
+        pick = v.options.find(o => o.id === 'full' && !o.disabled) || v.options.find(o => o.id === 'silver_comp' && !o.disabled);
+      } else if (inst.id === 'rebel-grain-ask') {
+        pick = v.options.find(o => o.id === 'polite_no' && !o.disabled);
+      } else if (inst.id === 'court-patronage') {
+        pick = v.options.find(o => o.id === 'decline-independent' && !o.disabled);
+      } else {
+        pick = v.options.find(o => !o.disabled);
+      }
+      if (!pick) pick = v.options.find(o => !o.disabled);
+      const res = E.resolveChoice(S, inst.instanceId, pick.id);
+      assert.equal(res.ok, true, `resolveChoice failed for ${inst.id}/${pick.id}: ${res.error}`);
+      assert.ok(S.local.lastChoiceOutcome, 'Outcome card must be set after resolveChoice');
+      // Test save/reload persistence mid-outcome + idempotency guard
+      if (!testedMidOutcomeReload) {
+        const civAfter = S.home.civ;
+        const storeAfter = S.home.store;
+        S = roundTripSave(S);
+        assert.equal(S.local.lastChoiceOutcome.instanceId, inst.instanceId);
+        const dup = E.resolveChoice(S, inst.instanceId, pick.id);
+        assert.equal(dup.ok, false);
+        assert.equal(dup.idempotent, true);
+        assert.equal(S.home.civ, civAfter);
+        assert.equal(S.home.store, storeAfter);
+        testedMidOutcomeReload = true;
+      }
+      E.acknowledgeChoiceOutcome(S);
+    }
+  };
 
   const fightActiveBattleWithMidReload = isClose => {
     while (S.activeBattle) {
@@ -287,25 +333,17 @@ test('Task 12: full 12-season Fort playthrough with save/reload across every tur
     E.startSeason(S, { eventsData: bundle.events });
     S = roundTripSave(S);
 
-    // Beat 2: Historical event modal before crisis
+    // Beat 2: Historical event modal before choices
     if (S.events.activeModal) {
       eventsSeen.push(S.events.activeModal.id);
       E.acknowledgeEventModal(S);
     }
 
-    // Crisis (refugee)
-    if (S.crisis?.on === 'refugee') {
-      const take = Math.min(S.crisis.n, S.year === 1351 ? 220 : 280);
-      E.admit(S, take);
-    }
+    // Resolve all Choice Events cleanly through Choice API (replaces refugee/draft/quota/rebel sliders)
+    resolveSeasonChoices();
 
     // Strategy: build toward Fort (tier >= 2) cleanly using only Public APIs (loyal + protect villages)
     E.setTax(S, S.year >= 1352 && S.home.store < 700 ? 3 : 2);
-    if (S.q === 0) E.setDraft(S, S.local.draftDue);
-    E.setSendQuota(S, S.local.quotaDue);
-    if (S.local.rebelUnlocked && S.q === 2) {
-      E.setSendRebel(S, 0);
-    }
 
     // Feed civilians if rice calendar shows shortage, while preserving Fort 6-month army reserve
     if (S.q === 0 || S.q === 1) {
@@ -449,6 +487,8 @@ test('Task 12: full 12-season Fort playthrough with save/reload across every tur
   // Assertions for full 1351-1353 Milestone completion
   assert.equal(S.done, 12, 'Must complete all 12 seasons');
   assert.equal(S.stats.over, null, 'Player should survive all 12 seasons');
+  assert.equal(S.player.ethnicity, 'semu');
+  assert.equal(S.player.gender, 'f');
   assert.deepEqual(eventsSeen, ['red-turban', 'haozhou', 'zhang-rise'], 'All 3 1351-1353 events must fire in order');
   assert.deepEqual(rumorsSeen, ['red-turban', 'haozhou', 'zhang-rise'], 'All 3 1351-1353 rumors must appear 1 season prior');
   assert.ok(
@@ -457,6 +497,7 @@ test('Task 12: full 12-season Fort playthrough with save/reload across every tur
   );
   assert.ok(S.officers.list.length >= 1, 'First officer should spawn in Year 2-3');
   assert.equal(sawTwoEnvoys, true, 'Two-envoys crisis must trigger at end of Winter 1353 when tier >= 2');
+  assert.equal(testedMidOutcomeReload, true, 'Mid-outcome save/reload + idempotency must run');
   assert.equal(testedMidBattleReload, true, 'Mid-battle save/reload must run during seasonal battle');
   assert.equal(testedCloseBattleReload, true, 'Mid-battle save/reload must run during closing battle');
 
@@ -475,9 +516,7 @@ test('Task 12: full 12-season Fort playthrough with save/reload across every tur
       sandboxEvents.push(S.events.activeModal.id);
       E.acknowledgeEventModal(S);
     }
-    if (S.crisis?.on === 'refugee') {
-      E.admit(S, Math.min(S.crisis.n, 120));
-    }
+    resolveSeasonChoices();
     if (E.canPromoteToCounty(S) && S.home.orders > 0) {
       assert.equal(E.promoteToCounty(S), '');
     }

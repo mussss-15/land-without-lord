@@ -1,5 +1,5 @@
-// ระบบตัวละครผู้เล่น: พื้นเพ 4 สาย, ค่าความสามารถ 4 ด้าน, อายุ, แผลเป็นจากศึก, เส้นทางยศ 8 ขั้น และประวัติส่วนตัว
-import { FORT, PLAYER_ORIGINS, RANK_LADDER } from './config.js';
+// ระบบตัวละครผู้เล่น: เชื้อสาย, พื้นเพ 4 สาย, จุดยืนอิสระ, ค่าความสามารถ 4 ด้าน, อายุ, แผลเป็นจากศึก, เส้นทางยศ 8 ขั้น และประวัติส่วนตัว
+import { ETHNICITIES, FORT, PLAYER_ORIGINS, PLAYER_STANCES, RANK_LADDER } from './config.js';
 import { r01 } from './rng.js';
 
 const SCAR_POOL = ['scarEye', 'scarCheek', 'scarNose', 'scarBrow'];
@@ -12,6 +12,35 @@ const SCAR_NAMES = {
 
 export function getOriginMeta(originId) {
   return PLAYER_ORIGINS[originId] || PLAYER_ORIGINS.none;
+}
+
+export function getEthnicityMeta(ethnicityId) {
+  return ETHNICITIES[ethnicityId] || ETHNICITIES.hans;
+}
+
+export function getStanceMeta(stanceId) {
+  return PLAYER_STANCES[stanceId] || PLAYER_STANCES.independent;
+}
+
+export function getRankBranch(S) {
+  const st = S?.player?.stance || 'independent';
+  if (st === 'court_aligned') return 'loyal';
+  if (st === 'defiant') return 'rebel';
+  return 'neutral';
+}
+
+export function setPlayerStance(S, stance) {
+  if (!S?.player) return 'independent';
+  const next = PLAYER_STANCES[stance] ? stance : 'independent';
+  S.player.stance = next;
+  S.player.path = next === 'court_aligned' ? 'loyal' : next === 'defiant' ? 'rebel' : 'neutral';
+  return next;
+}
+
+export function canDeclareIndependence(S) {
+  if (!S?.diplomacy?.lord) return false;
+  if (S.diplomacy.independenceUnlocked) return true;
+  return Boolean(S.year >= 1354 && S.tier >= 2 && (S.home?.men || 0) >= 160);
 }
 
 export function playerAgeStage(age) {
@@ -97,22 +126,15 @@ export function maybeGainBattleScar(S, dead, menBefore, won) {
   return pick;
 }
 
+// คงฟังก์ชันชื่อเดิมไว้เพื่อ backward-compat โดยยึด S.player.stance เป็นแหล่งความจริงหลัก (INV-4)
 export function updatePlayerPath(S) {
   if (!S.player) return 'neutral';
-  if (S.diplomacy?.declaredIndependent || S.stats?.closeSide === 'rebel') {
-    S.player.path = 'rebel';
-    return 'rebel';
-  }
-  const yAff = S.factions?.yuan?.affinity ?? 50;
-  const rAff = S.local?.rebelAffinity ?? 40;
-  if (S.local?.rebelUnlocked && rAff >= yAff + 15) {
-    S.player.path = 'rebel';
-  } else if (yAff >= 65 && (!S.local?.rebelUnlocked || yAff >= rAff + 15)) {
-    S.player.path = 'loyal';
-  } else if (S.stats?.closeSide === 'yuan') {
-    S.player.path = 'loyal';
+  if (S.diplomacy?.declaredIndependent) {
+    setPlayerStance(S, 'defiant');
+  } else if (!PLAYER_STANCES[S.player.stance]) {
+    setPlayerStance(S, 'independent');
   } else {
-    S.player.path = 'neutral';
+    setPlayerStance(S, S.player.stance);
   }
   return S.player.path;
 }
@@ -149,10 +171,11 @@ export function promoteToCounty(S) {
 
 export function rankLadderInfo(S) {
   const curRank = S.player?.rank || 'r1';
-  const path = S.player?.path || 'neutral';
+  const branch = getRankBranch(S);
   return {
     current: curRank,
-    path,
+    stance: S.player?.stance || 'independent',
+    path: branch,
     common: RANK_LADDER.common,
     loyal: RANK_LADDER.loyal,
     rebel: RANK_LADDER.rebel,

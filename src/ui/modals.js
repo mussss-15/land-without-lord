@@ -1,9 +1,9 @@
-// หน้าวิกฤต (refugee, two-envoys), อีเวนท์ใหญ่เต็มจอ, ม้วนสรุปสิ้นฤดู และหมุดหมายปลายปี 1353 (ต่อ Sandbox ได้ไร้รอยต่อ)
+// หน้าอีเวนท์ทางเลือก (2 ขั้น: เลือก -> ผลลัพธ์), วิกฤตสองทูต, อีเวนท์ใหญ่เต็มจอ, ม้วนสรุปสิ้นฤดู และหมุดหมายปลายปี 1353
 
 import * as E from '../engine/index.js';
 import { formatEntry, getSeasonNews } from '../content/loader.js';
-import { picture, playerPortrait, rankTitle, sliceSvg } from './assets.js';
-import { renderCalendarHtml, renderChronicleHtml } from './panels.js';
+import { icon, npcPortrait, picture, playerPortrait, rankTitle, sliceSvg } from './assets.js';
+import { renderChronicleHtml } from './panels.js';
 
 const N = x => Math.round(x).toLocaleString('en');
 
@@ -36,33 +36,90 @@ function renderEventModal(app) {
   `;
 }
 
-function renderRefugeeModal(app) {
+function renderChoiceModal(app, inst) {
   const S = app.S;
-  const crowd = S.local.crowd;
-  app.draft.admitN = Math.max(0, Math.min(crowd, Math.round(app.draft.admitN || 0)));
-  const entry = formatEntry(app.bundle, 'crisis', 'refugee', { n: crowd }, { year: S.year });
+  const v = E.getChoiceView(S, inst);
+  if (!v) return '';
+  const picSvg = v.picture ? sliceSvg(picture(v.picture, S.player.gender)) : '';
+  const speaker = v.speakerRole ? npcPortrait(v.speakerRole, v.speakerSeed, 'neutral') : null;
+  const catLabel = v.mandatory ? 'เรื่องด่วนประจำฤดู' : 'เหตุการณ์ท้องถิ่น';
 
   return `
-    <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="ใบสั่งรับคนอพยพ" id="modal-refugee">
+    <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="${v.title}" id="modal-choice" data-choice-id="${v.id}" data-instance-id="${v.instanceId}">
       <div class="overlay-inner">
-        <div class="overlay-pic">${sliceSvg(picture('big:refugee', S.player.gender))}</div>
-        <h2>${entry?.title || `คนอพยพ ${N(crowd)} คน`}</h2>
-        <p>${entry?.text || ''}</p>
-        <label class="sl-lab" for="sl-admit-n">
-          <b>จำนวนที่จะเปิดรับ</b>
-          <span data-live="admit-n">${N(app.draft.admitN)} คน</span>
-        </label>
-        <input class="g-range" type="range" id="sl-admit-n" min="0" max="${crowd}" value="${app.draft.admitN}">
-        <label class="check-row">
-          <input type="checkbox" class="g-check" id="chk-admit-strong"${app.draft.admitStrong ? ' checked' : ''}>
-          <span>คัดคนมีแรงก่อน (ได้แรงงานเพิ่ม แต่ชาวบ้านไม่พอใจ)</span>
-        </label>
-        <ul class="kv2" data-live="admit-summary"></ul>
-        <div data-live="cal-admit"></div>
-        <div class="two-col-btns" style="margin-top:8px">
-          <button type="button" class="g-btn paper" id="btn-refugee-later">ดูเมืองก่อน</button>
-          <button type="button" class="g-btn" id="btn-refugee-submit">ลงตราสั่งการ</button>
+        ${picSvg ? `<div class="overlay-pic">${picSvg}</div>` : ''}
+        <div class="choice-speaker">
+          ${speaker ? `<div class="choice-speaker-face">${speaker.svg}</div>` : ''}
+          <div class="choice-speaker-meta">
+            <span class="badge ${v.mandatory ? 'warn' : 'gold'}">${catLabel} · ฤดู${E.SEASONS[S.q]} ค.ศ. ${S.year}</span>
+            ${speaker ? `<b>${speaker.name}</b><small>${speaker.job}</small>` : ''}
+          </div>
         </div>
+        <h2>${v.title}</h2>
+        <p class="choice-body">${v.text}</p>
+        <div class="choice-list" role="group" aria-label="ทางเลือกในการสั่งการ">
+          ${v.options
+            .map(
+              opt => `
+                <button type="button" class="choice-card tone-${opt.tone}" data-choice-opt="${v.instanceId}|${opt.id}"${opt.disabled ? ' disabled' : ''}>
+                  <div class="choice-card-top">
+                    <span class="choice-label">${opt.label}</span>
+                    ${opt.costText ? `<span class="choice-cost">${opt.costText}</span>` : ''}
+                  </div>
+                  ${opt.hint ? `<span class="choice-hint">${opt.hint}</span>` : ''}
+                  ${opt.disabledReason ? `<span class="choice-disabled-note">${opt.disabledReason}</span>` : ''}
+                </button>
+              `,
+            )
+            .join('')}
+        </div>
+        ${
+          v.canDefer
+            ? `<div class="choice-defer-wrap">
+                 <button type="button" class="g-btn paper full-btn" id="btn-choice-defer" data-choice-defer="${v.instanceId}">ดูสภาพเมืองก่อน</button>
+                 <small class="choice-defer-note">${v.mandatory ? 'พับเรื่องไว้เป็นหมุดบนเมืองได้ แต่ต้องกลับมาตัดสินใจก่อนจบฤดู' : 'พับเก็บไว้เป็นหมุดบนเมืองเพื่อค่อยเปิดดูภายหลังได้'}</small>
+               </div>`
+            : ''
+        }
+      </div>
+    </div>
+  `;
+}
+
+function renderChoiceOutcomeModal(app, outcome) {
+  const S = app.S;
+  if (!outcome) return '';
+  const picSvg = outcome.picture ? sliceSvg(picture(outcome.picture, S.player.gender)) : '';
+  const speaker = outcome.speakerRole ? npcPortrait(outcome.speakerRole, outcome.speakerSeed || 1, 'neutral') : null;
+  const bulletIcon = kind => (kind === 'good' ? 'approve' : kind === 'bad' ? 'alert' : 'star');
+
+  return `
+    <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="ผลการตัดสินใจ" id="modal-choice-outcome" data-choice-id="${outcome.id}" data-instance-id="${outcome.instanceId}">
+      <div class="overlay-inner">
+        ${picSvg ? `<div class="overlay-pic">${picSvg}</div>` : ''}
+        <div class="choice-speaker">
+          ${speaker ? `<div class="choice-speaker-face">${speaker.svg}</div>` : ''}
+          <div class="choice-speaker-meta">
+            <span class="badge us">ผลการตัดสินใจ · ฤดู${E.SEASONS[S.q]} ค.ศ. ${S.year}</span>
+            ${speaker ? `<b>${speaker.name}</b><small>${speaker.job}</small>` : ''}
+          </div>
+        </div>
+        <h2>${outcome.title}</h2>
+        <div class="outcome-chosen"><b>คำสั่งของท่าน:</b> ${outcome.choiceLabel}</div>
+        <p class="outcome-summary">${outcome.summary}</p>
+        ${
+          outcome.bullets?.length
+            ? `<ul class="outcome-bullets">
+                 ${outcome.bullets
+                   .map(
+                     b =>
+                       `<li class="outcome-bullet ${b.kind || 'warn'}">${icon(bulletIcon(b.kind), 18)}<span>${b.text}</span></li>`,
+                   )
+                   .join('')}
+               </ul>`
+            : ''
+        }
+        <button type="button" class="g-btn gold full-btn" id="btn-choice-ack" style="margin-top:10px">รับทราบ</button>
       </div>
     </div>
   `;
@@ -347,12 +404,17 @@ export function attachModals(app) {
   app.hooks.renderOverlay = a => {
     const S = a.S;
     if (!S) return '';
+    // 6-Level Overlay Priority Stack (Architect Plan §3.2)
     if (S.events.activeModal) return renderEventModal(a);
     const showMilestone = S.done === E.FORT.act1Seasons && !S.sandbox?.continued;
     if (S.stats.over || showMilestone || S.year >= 1375) return renderEndingModal(a);
+    if (S.local?.lastChoiceOutcome) return renderChoiceOutcomeModal(a, S.local.lastChoiceOutcome);
     if (S.turnPhase === 'two-envoys' && S.crisis?.on === 'two-envoys') return renderTwoEnvoysModal(a);
     if (S.turnPhase === 'report') return renderSeasonReportModal(a);
-    if (a.tab === 'crisis' && S.crisis?.on === 'refugee') return renderRefugeeModal(a);
+    if (S.turnPhase === 'play') {
+      const activeChoice = E.getActiveChoiceInstance(S);
+      if (activeChoice) return renderChoiceModal(a, activeChoice);
+    }
     return '';
   };
 
@@ -390,23 +452,6 @@ export function attachModals(app) {
     const S = a.S;
     if (!S) return;
 
-    const admitSum = a.root.querySelector('[data-live="admit-summary"]');
-    if (admitSum && S.crisis?.on === 'refugee') {
-      const n = a.draft.admitN;
-      const strong = Boolean(a.draft.admitStrong);
-      const no = S.local.crowd - n;
-      const hands = Math.round(n * (strong ? E.C.refugeeStrongHands : E.C.refugeeNormalHands));
-      const foes = Math.round(no * (strong ? E.C.refugeeStrongFoeRate : E.C.refugeeNormalFoeRate));
-      const nEl = a.root.querySelector('[data-live="admit-n"]');
-      if (nEl) nEl.textContent = `${N(n)} คน`;
-      admitSum.innerHTML = `
-        <li>เปิดรับ <b>${N(n)} คน</b> (ได้แรงงานราว <b>${N(hands)} คน</b>, นอนเพิงฟาง <b>${N(n)} คน</b>)</li>
-        <li>ปฏิเสธ <b>${N(no)} คน</b> (ราว <b>${N(foes)} คน</b>จะขึ้นเขาไปสมทบโจรในใบไม้ร่วง)</li>
-      `;
-      const calEl = a.root.querySelector('[data-live="cal-admit"]');
-      if (calEl) calEl.innerHTML = renderCalendarHtml(S, { civ: n });
-    }
-
     const envPrev = a.root.querySelector('[data-live="envoys-preview"]');
     if (envPrev && S.crisis?.on === 'two-envoys') {
       const of = a.draft.envoys;
@@ -426,16 +471,6 @@ export function attachModals(app) {
   app.hooks.onInput = (a, e) => {
     const id = e.target.id;
     const S = a.S;
-    if (id === 'sl-admit-n') {
-      a.draft.admitN = Number(e.target.value);
-      a.updateLive();
-      return true;
-    }
-    if (id === 'chk-admit-strong') {
-      a.draft.admitStrong = e.target.checked;
-      a.updateLive();
-      return true;
-    }
     if (id.startsWith('sl-env-')) {
       const v = Number(e.target.value);
       const of = a.draft.envoys;
@@ -485,32 +520,37 @@ export function attachModals(app) {
       a.draft.eventStep = 0;
       E.acknowledgeEventModal(S);
       a.playSfx('page');
-      if (S.crisis?.on === 'refugee') {
-        a.draft.admitN = 0;
-        a.draft.admitStrong = false;
-        a.tab = 'crisis';
-      }
+      a.save();
       a.render();
       return true;
     }
-    if (btn.id === 'btn-refugee-later') {
-      a.playSfx('click');
-      a.tab = 'eco';
-      a.mobilePanelOpen = false;
-      a.render();
-      return true;
-    }
-    if (btn.id === 'btn-refugee-submit') {
-      const err = E.admit(S, a.draft.admitN, a.draft.admitStrong);
-      if (err) {
-        a.toast(err);
+    if (btn.dataset.choiceOpt) {
+      const [instanceId, optionId] = btn.dataset.choiceOpt.split('|');
+      const res = E.resolveChoice(S, instanceId, optionId);
+      if (!res.ok) {
+        a.playSfx('error');
+        a.toast(res.error || 'ไม่สามารถเลือกคำสั่งนี้ได้');
         return true;
       }
       a.playSfx('stamp');
-      a.tab = 'eco';
-      a.mobilePanelOpen = false;
+      a.save();
       a.render();
-      a.toast('ลงตราสั่งรับคนอพยพเรียบร้อย');
+      return true;
+    }
+    if (btn.id === 'btn-choice-defer' && btn.dataset.choiceDefer) {
+      E.deferActiveChoice(S, btn.dataset.choiceDefer);
+      a.playSfx('click');
+      a.mobilePanelOpen = false;
+      a.save();
+      a.render();
+      a.toast('พับเรื่องไว้เป็นหมุดบนเมืองแล้ว');
+      return true;
+    }
+    if (btn.id === 'btn-choice-ack') {
+      E.acknowledgeChoiceOutcome(S);
+      a.playSfx('page');
+      a.save();
+      a.render();
       return true;
     }
     if (btn.id === 'btn-envoys-submit') {

@@ -16,6 +16,7 @@ import {
   villageSilverIncome,
 } from './economy.js';
 import { foeCount } from './battle.js';
+import { CHOICE_DEFS, getDeferredChoices } from './choices.js';
 import { activeOfficers } from './officers.js';
 import { seasonIndex } from './state.js';
 import { aidCost, homeMen, villageEffectiveGuard, villageName } from './villages.js';
@@ -29,6 +30,30 @@ export function matters(S) {
   const queued = k => S.home.queue.some(x => x.k === k);
   const add = (on, hot, v, fix, extra = null) =>
     o.push({ on, hot, v, fix, ...(extra ? extra : {}) });
+
+  // เรื่องที่รอการตัดสินใจ (Deferred Choice Events) — ปักหมุดกลับเข้าหน้าเมืองและลิสต์เรื่องค้าง
+  for (const inst of getDeferredChoices(S)) {
+    const def = CHOICE_DEFS[inst.id];
+    if (!def) continue;
+    const p = inst.params || {};
+    add(
+      `choice:${inst.id}`,
+      inst.mandatory ? 1 : 0,
+      {},
+      [],
+      {
+        isChoice: true,
+        instanceId: inst.instanceId,
+        choiceId: inst.id,
+        mandatory: Boolean(inst.mandatory),
+        title: def.title(S, p),
+        text: def.text(S, p),
+        pin: def.pinLabel || 'เรื่องรอตัดสิน',
+        icon: def.pinIcon || 'star',
+        pos: def.pinPos || [195, 290],
+      },
+    );
+  }
 
   // วิกฤตประจำฤดู (refugee หรือ two-envoys)
   if (S.crisis?.on === 'refugee') {
@@ -46,16 +71,6 @@ export function matters(S) {
       { month: gap, lack: N(Math.max(cal.short, 1)), store: N(S.home.store) },
       ['tax', 'relief', 'trade'],
     );
-  }
-
-  // หมายเกณฑ์คนขุดแม่น้ำ (ใบไม้ผลิ)
-  if (S.q === 0) {
-    add('draft', S.local.draft < S.local.draftDue ? 1 : 0, { n: S.local.draftDue, set: S.local.draft }, ['draft']);
-  }
-
-  // ส่วยข้าวหลวง (ใบไม้ร่วง)
-  if (S.q === 2) {
-    add('quota', S.local.send < S.local.quotaDue ? 1 : 0, { n: S.local.quotaDue, set: S.local.send }, ['quota']);
   }
 
   // ข้าวล้นยุ้ง
@@ -167,28 +182,12 @@ export function matters(S) {
     add('raid-soon', 1, { foes: N(estRaid) }, ['recruit', 'train', 'b:earthwall']);
   }
 
-  // ฝ่ายผ้าแดงขอข้าว / สองฝ่ายโกรธ / จ่ายสองทาง
-  if (S.q === 2 && S.local.rebelUnlocked && S.local.rebelDue > 0) {
-    add(
-      'rebel-ask',
-      S.local.sendR < S.local.rebelDue ? 1 : 0,
-      { n: S.local.rebelDue, set: S.local.sendR },
-      ['rebel'],
-    );
-  }
+  // สองฝ่ายโกรธ (เตือนเตรียมรับมือกองหาเสบียง)
   if (S.local.rebelAffinity < FORT.forageRebelBelow) {
-    add('rebel-angry', S.q === 0 ? 1 : 0, {}, ['rebel', 'recruit']);
+    add('rebel-angry', S.q === 0 ? 1 : 0, {}, ['recruit', 'b:earthwall']);
   }
   if (S.factions.yuan.affinity < FORT.forageYuanBelow) {
-    add('court-angry', S.q === 0 ? 1 : 0, {}, ['quota', 'draft', 'recruit']);
-  }
-  if (
-    S.q === 2 &&
-    S.local.rebelDue > 0 &&
-    S.local.send > S.local.quotaDue * 0.5 &&
-    S.local.sendR > S.local.rebelDue * 0.5
-  ) {
-    add('both-paid', 0, {}, ['quota', 'rebel']);
+    add('court-angry', S.q === 0 ? 1 : 0, {}, ['recruit', 'b:earthwall']);
   }
 
   // หมู่บ้านรอบข้าง: restless (ยึดมาแล้วเฝ้าไม่พอ), unguarded (เข้าร่วมแล้วโล่ง), ask-guard, ask-rice, proud

@@ -119,6 +119,14 @@ export function formatLogLine(bundle, logEntry) {
     const ev = bundle.events.find(e => e.id === logEntry.v?.id);
     return ev ? `${ev.title}: ${ev.text}` : logEntry.v?.title || '';
   }
+  if (logEntry.k === 'choice') {
+    return logEntry.v?.text || '';
+  }
+  if (logEntry.k === 'world-dispatch') {
+    return logEntry.v?.title
+      ? `ข่าวแผ่นดิน: ${logEntry.v.title}${logEntry.v.text ? ` — ${logEntry.v.text}` : ''}`
+      : logEntry.v?.text || '';
+  }
   const formatted = formatEntry(bundle, 'line', logEntry.k, logEntry.v || {}, {
     year: logEntry.y,
   });

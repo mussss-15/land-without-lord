@@ -60,9 +60,6 @@ const FIX_MAP = {
   attack: ['ยกไปบุกรังโจร', 'army', 'camp'],
   villages: ['จัดการห้าหมู่บ้านรอบข้าง', 'army', 'villages'],
   officers: ['ดูแผงนายทัพ', 'army', 'officers'],
-  draft: ['กำหนดจำนวนคนขุดแม่น้ำ', 'pol', 'duty'],
-  quota: ['กำหนดยอดส่วยข้าวหลวง', 'pol', 'duty'],
-  rebel: ['กำหนดยอดส่งข้าวผ้าแดง', 'pol', 'duty'],
   fort: ['ตรวจเกณฑ์ขั้นป้อม', 'pol', 'fort'],
 };
 
@@ -688,84 +685,144 @@ function renderArmyTab(app) {
   `;
 }
 
+function dutyStatusText(S, kind) {
+  const ds = S.local.dutyState || {};
+  const qList = S.local.choiceQueue || [];
+  if (kind === 'draft') {
+    if (qList.some(x => x.id === 'yuan-corvee')) return 'รอผู้เล่นตัดสินใจ (หมายเกณฑ์ใบไม้ผลิ)';
+    if (!ds.draftDone) return S.q === 0 ? 'รอขุนนางหยวนส่งหมายเกณฑ์' : 'ยังไม่มีหมายเกณฑ์';
+    if (ds.draftOutcome === 'full') return `ส่งครบ ${N(S.local.sentDraft)} คน`;
+    if (ds.draftOutcome === 'bribe_half') return 'จ่ายสินบนลดยอด (ลงบัญชีผ่านครบ)';
+    if (ds.draftOutcome === 'pad_weak') return `ส่งคนผ่อนปรน ${N(S.local.sentDraft)} คน`;
+    if (ds.draftOutcome === 'refuse') return 'ปฏิเสธไม่ส่งคน';
+    return 'ไม่ต้องส่งในปีนี้';
+  }
+  if (kind === 'quota') {
+    if (qList.some(x => x.id === 'yuan-tax-envoy')) return 'รอผู้เล่นตัดสินใจ (ขบวนเก็บส่วย)';
+    if (!ds.quotaDone) return S.q < 2 ? 'รอขบวนเก็บส่วยในฤดูใบไม้ร่วง' : 'ยังไม่ถึงกำหนด';
+    if (ds.quotaOutcome === 'full') return `ส่งข้าวครบ ${N(S.local.sentQuota)} สือ`;
+    if (ds.quotaOutcome === 'silver_comp') return 'ส่งข้าวครึ่งหนึ่ง + ชดเชยเงิน (ผ่านครบ)';
+    if (ds.quotaOutcome === 'drought_cut') return `ผ่อนส่ง ${N(S.local.sentQuota)} จาก ${N(S.local.quotaDue)} สือ`;
+    if (ds.quotaOutcome === 'refuse') return 'ปฏิเสธไม่ส่งส่วย';
+    return 'ไม่ต้องส่งในปีนี้';
+  }
+  if (kind === 'rebel') {
+    if (qList.some(x => x.id === 'rebel-grain-ask')) return 'รอผู้เล่นตัดสินใจ (ผู้ส่งสารผ้าแดง)';
+    if (!ds.rebelDone) return S.q < 2 ? 'รอผู้ส่งสารผ้าแดงในฤดูใบไม้ร่วง' : 'ยังไม่ติดต่อมา';
+    if (ds.rebelOutcome === 'full') return `ส่งเสบียงครบ ${N(S.local.sentR)} สือ`;
+    if (ds.rebelOutcome === 'half') return `แบ่งข้าวให้บางส่วน ${N(S.local.sentR)} สือ`;
+    if (ds.rebelOutcome === 'polite_no') return 'ปฏิเสธอย่างสุภาพ';
+    if (ds.rebelOutcome === 'expel') return 'ขับไล่ผู้ส่งสารออกนอกเขต';
+    return 'ไม่มีการทวงเสบียงในปีนี้';
+  }
+  return '';
+}
+
 function renderPolTab(app) {
   const S = app.S;
   const disOrder = S.home.orders < 1 ? ' disabled' : '';
-  const askItems = E.askList(S);
-  const fortItems = S.year >= 1352 ? E.fortChecklist(S) : [];
-  const countyItems = S.tier >= 2 ? E.countyChecklist(S) : [];
-  const canCounty = E.canPromoteToCounty(S);
+  const stanceMeta = E.getStanceMeta(S.player.stance);
+  const canIndep = E.canDeclareIndependence(S);
+  const lordName = S.diplomacy.lord ? E.FACTION_NAMES[S.diplomacy.lord] || S.diplomacy.lord : '';
+
+  // กล่อง "เป้าหมายขั้นถัดไป" เพียงกล่องเดียว ไม่ซ้อนเช็กลิสต์เก่าที่ผ่านไปแล้ว
+  let nextGoalHtml = '';
+  if (S.player.rank === 'r1') {
+    const askItems = E.askList(S);
+    nextGoalHtml = `
+      <div class="goal-card" id="sec-ask">
+        <h3>เป้าหมายขั้นถัดไป: ถวายฎีกาขอเป็นนายตำบล</h3>
+        <p class="hint-line">ถวายได้ในฤดูหนาว · ได้สิทธิ์ +1 คำสั่งหน้าหนาว และแจกข้าวช่วยหมู่บ้านประหยัดขึ้น 15%</p>
+        <ul class="ck">
+          ${askItems
+            .map(([label, ok]) => `<li class="${ok ? 'y' : ''}">${icon(ok ? 'approve' : 'lock', 20)}${label}</li>`)
+            .join('')}
+        </ul>
+        <button type="button" class="g-btn gold full-btn" id="btn-do-ask"${S.q !== 3 || S.local.asked ? ' disabled' : disOrder}>${oneOrderLabel(S.local.asked ? 'ถวายฎีกาแล้ว รอผลปลายหนาว' : 'ถวายฎีกา')}</button>
+      </div>
+    `;
+  } else if (S.tier < 2 && S.year >= 1352) {
+    const fortItems = E.fortChecklist(S);
+    nextGoalHtml = `
+      <div class="goal-card" id="sec-fort">
+        <h3>เป้าหมายขั้นถัดไป: เกณฑ์เลื่อนขั้นเป็นป้อม</h3>
+        <p class="hint-line">รวมหมู่บ้านรอบข้าง 2–3 แห่งจะช่วยให้จำนวนราษฎรถึง 2,200 คนได้เร็วขึ้น</p>
+        <ul class="ck">
+          ${fortItems
+            .map(([label, ok]) => `<li class="${ok ? 'y' : ''}">${icon(ok ? 'approve' : 'lock', 20)}${label}</li>`)
+            .join('')}
+        </ul>
+      </div>
+    `;
+  } else if (S.tier >= 2 && S.player.rank !== 'r3') {
+    const countyItems = E.countyChecklist(S);
+    const canCounty = E.canPromoteToCounty(S);
+    nextGoalHtml = `
+      <div class="goal-card" id="sec-county">
+        <h3>เป้าหมายขั้นถัดไป: ตั้งเขตอำเภอ (ยศนายอำเภอ)</h3>
+        <p class="hint-line">ได้ 5 คำสั่ง/ฤดู และขยายฐานปกครองขึ้นเป็นระดับอำเภอ</p>
+        <ul class="ck">
+          ${countyItems
+            .map(([label, ok]) => `<li class="${ok ? 'y' : ''}">${icon(ok ? 'approve' : 'lock', 20)}${label}</li>`)
+            .join('')}
+        </ul>
+        <button type="button" class="g-btn gold full-btn" id="btn-promote-county"${!canCounty || S.home.orders < 1 ? ' disabled' : ''}>${oneOrderLabel('ตั้งเขตอำเภอ')}</button>
+      </div>
+    `;
+  } else if (S.player.rank === 'r3') {
+    nextGoalHtml = `
+      <div class="goal-card" id="sec-county">
+        <h3>ฐานะปัจจุบัน: นายอำเภอ (ขั้น 3)</h3>
+        <p class="ok" style="margin:0">ดำรงตำแหน่งนายอำเภอแล้ว (5 คำสั่ง/ฤดู) — ขั้นเจ้าเมือง (ขั้น 4) เตรียมเปิดในอัปเดตถัดไป</p>
+      </div>
+    `;
+  } else {
+    nextGoalHtml = `
+      <div class="goal-card" id="sec-fort">
+        <h3>เป้าหมายขั้นถัดไป: เตรียมความพร้อมสู่ปี ค.ศ. 1352</h3>
+        <p class="hint-line">ได้รับแต่งตั้งเป็นนายตำบลแล้ว สะสมข้าวและกำลังคนรอปลดล็อกขั้นป้อมในปีหน้า</p>
+      </div>
+    `;
+  }
 
   return `
     <h2>การเมือง</h2>
+    <div class="stance-card" id="sec-stance">
+      <div class="badge-row" style="margin-bottom:4px">
+        <span class="badge gold">จุดยืนทางการเมือง</span>
+        <span class="badge ${S.player.stance === 'defiant' ? 'warn' : 'us'}">${stanceMeta.th}</span>
+      </div>
+      <p>${stanceMeta.desc}</p>
+    </div>
+
     <ul class="kv">
       <li>ใจชาวบ้าน <b>${E.word('heart', S.home.heart)}</b></li>
       <li>ราชสำนักหยวน <b>${E.word('court', S.factions.yuan.affinity)}</b></li>
       ${S.year >= 1352 || S.local.rebelUnlocked ? `<li>ฝ่ายโพกผ้าแดง <b>${E.word('rebel', S.local.rebelAffinity)}</b></li>` : ''}
       <li>ชื่อเสียง <b>${E.word('fame', S.home.fame)}</b></li>
-      ${S.diplomacy.lord ? `<li class="bad">สถานะเมืองขึ้น <b>ขึ้นต่อฝ่าย${E.FACTION_NAMES[S.diplomacy.lord] || S.diplomacy.lord}</b></li>` : ''}
     </ul>
 
-    <h3 id="sec-duty">ภาระส่วยและหมายเกณฑ์ปีนี้</h3>
     ${
-      S.q === 0
-        ? sliderHtml('sl-draft', S.local.draftDue, S.local.draft, `คนขุดแม่น้ำ (ขอ ${N(S.local.draftDue)} คน)`, 'draft')
-        : `<p>ส่งคนขุดแม่น้ำแล้ว ${N(S.local.sentDraft)} จาก ${N(S.local.draftDue)} คน</p>`
-    }
-    ${
-      S.q < 3
-        ? sliderHtml('sl-send', S.local.quotaDue, S.local.send, `ส่วยข้าวหลวง (ขอ ${N(S.local.quotaDue)} สือ)`, 'send')
-        : `<p>ส่งส่วยข้าวหลวงแล้ว ${N(S.local.sentQuota)} จาก ${N(S.local.quotaDue)} สือ</p>`
-    }
-    ${
-      S.local.rebelUnlocked && S.q === 2 && S.local.rebelDue > 0
-        ? sliderHtml('sl-send-r', S.local.rebelDue, S.local.sendR, `ส่งข้าวฝ่ายผ้าแดง (ขอ ${N(S.local.rebelDue)} สือ)`, 'sendR')
-        : S.local.rebelUnlocked && S.q === 3 && S.local.rebelDue > 0
-          ? `<p>ส่งข้าวฝ่ายผ้าแดงแล้ว ${N(S.local.sentR)} จาก ${N(S.local.rebelDue)} สือ</p>`
-          : ''
-    }
-
-    <h3 id="sec-ask">ถวายฎีกาขอเป็นนายตำบล</h3>
-    <p class="hint-line">ถวายได้ในฤดูหนาว · ได้สิทธิ์ +1 คำสั่งหน้าหนาว และแจกข้าวช่วยหมู่บ้านประหยัดขึ้น 15%</p>
-    <ul class="ck">
-      ${askItems
-        .map(([label, ok]) => `<li class="${ok ? 'y' : ''}">${icon(ok ? 'approve' : 'lock', 20)}${label}</li>`)
-        .join('')}
-    </ul>
-    ${
-      S.player.rank === 'r1'
-        ? `<button type="button" class="g-btn gold full-btn" id="btn-do-ask"${S.q !== 3 || S.local.asked ? ' disabled' : disOrder}>${oneOrderLabel(S.local.asked ? 'ถวายฎีกาแล้ว รอผลปลายหนาว' : 'ถวายฎีกา')}</button>`
-        : '<p class="ok">ได้รับแต่งตั้งเป็นนายตำบลแล้ว (+1 คำสั่งหน้าหนาว · แจกข้าวหมู่บ้านลดต้นทุน 15%)</p>'
-    }
-
-    ${
-      S.year >= 1352
-        ? `<h3 id="sec-fort">เกณฑ์เลื่อนขั้นเป็นป้อม ${S.tier >= 2 ? '<span>(ผ่านแล้ว)</span>' : ''}</h3>
-           ${S.tier < 2 ? '<p class="hint-line">รวมหมู่บ้านรอบข้าง 2–3 แห่งจะช่วยให้จำนวนราษฎรถึง 2,200 คนได้เร็วขึ้น</p>' : ''}
-           <ul class="ck">
-             ${fortItems
-               .map(([label, ok]) => `<li class="${ok ? 'y' : ''}">${icon(ok ? 'approve' : 'lock', 20)}${label}</li>`)
-               .join('')}
-           </ul>`
+      S.diplomacy.lord
+        ? `<div class="vassal-card" id="sec-vassal">
+             <b>สถานะเมืองขึ้น: ขึ้นต่อฝ่าย${lordName}</b>
+             <p>${canIndep ? 'กองกำลังของท่านแกร่งพอจะชักธงตนเองและประกาศปลดแอกได้แล้ว' : 'ต้องมีทหารประจำอย่างน้อย 120 คน หรือตั้งขั้นป้อมแล้ว จึงจะประกาศอิสรภาพได้'}</p>
+             <button type="button" class="g-btn danger full-btn" id="btn-declare-independence" style="margin-top:8px"${canIndep ? '' : ' disabled'}>ประกาศอิสรภาพ (ปลดแอกจากฝ่าย${lordName})</button>
+           </div>`
         : ''
     }
 
-    ${
-      S.tier >= 2
-        ? `<h3 id="sec-county">ตั้งเขตอำเภอ (ยศนายอำเภอ) ${S.player.rank === 'r3' ? '<span>(สำเร็จแล้ว)</span>' : ''}</h3>
-           <p class="hint-line">ได้ 5 คำสั่ง/ฤดู และขยายฐานปกครองขึ้นเป็นระดับอำเภอ</p>
-           <ul class="ck">
-             ${countyItems
-               .map(([label, ok]) => `<li class="${ok ? 'y' : ''}">${icon(ok ? 'approve' : 'lock', 20)}${label}</li>`)
-               .join('')}
-           </ul>
-           ${
-             S.player.rank === 'r3'
-               ? '<p class="ok">ดำรงตำแหน่งนายอำเภอแล้ว (5 คำสั่ง/ฤดู)</p>'
-               : `<button type="button" class="g-btn gold full-btn" id="btn-promote-county"${!canCounty || S.home.orders < 1 ? ' disabled' : ''}>${oneOrderLabel('ตั้งเขตอำเภอ')}</button>`
-           }`
-        : ''
-    }
+    <div class="duty-summary" id="sec-duty">
+      <h3 style="margin-top:0">สรุปภาระและการทูตปีนี้</h3>
+      <p class="hint-line">หมายเกณฑ์ ส่วยข้าว และข้อเรียกร้องจะเข้ามาเป็นเหตุการณ์ให้ท่านตัดสินใจตามฤดู</p>
+      <ul class="kv" style="margin-bottom:0">
+        <li>หมายเกณฑ์แรงงาน <b>${dutyStatusText(S, 'draft')}</b></li>
+        <li>ส่วยข้าวราชสำนัก <b>${dutyStatusText(S, 'quota')}</b></li>
+        ${S.year >= 1352 || S.local.rebelUnlocked ? `<li>เสบียงฝ่ายผ้าแดง <b>${dutyStatusText(S, 'rebel')}</b></li>` : ''}
+      </ul>
+    </div>
+
+    ${nextGoalHtml}
   `;
 }
 
@@ -776,15 +833,11 @@ const SCAR_TH = Object.freeze({
   scarBrow: 'รอยแผลเหนือคิ้ว',
 });
 
-const PATH_TH = Object.freeze({
-  neutral: 'ยืนระยะเป็นกลาง',
-  loyal: 'สายภักดีราชสำนัก',
-  rebel: 'สายตั้งตนเป็นใหญ่',
-});
-
 function renderProfilePanel(app) {
   const S = app.S;
   const origin = E.getOriginMeta(S.player.origin);
+  const ethMeta = E.getEthnicityMeta(S.player.ethnicity);
+  const stanceMeta = E.getStanceMeta(S.player.stance);
   const ladder = E.rankLadderInfo(S);
   const stats = S.player.stats || { war: 2, admin: 2, trade: 2, diplo: 2 };
   const tierTh = S.tier >= 3 ? 'เขตอำเภอ' : S.tier >= 2 ? 'ขั้นป้อม' : 'หมู่บ้านชายแดน';
@@ -819,7 +872,8 @@ function renderProfilePanel(app) {
         </div>
         <b class="profile-name" data-player-name>${S.player.name}</b>
         <div class="profile-sub">ปกครอง: <b data-home-name>${S.home.name}</b> · อายุ ${N(S.player.age || 24)} ปี</div>
-        <div class="profile-sub">พื้นเพ: <b>${origin.th}</b> · ${PATH_TH[ladder.path] || PATH_TH.neutral}</div>
+        <div class="profile-sub">เชื้อสาย: <b>${ethMeta.th}</b> (${S.player.gender === 'f' ? 'หญิง' : 'ชาย'}) · จุดยืน: <b>${stanceMeta.th}</b></div>
+        <div class="profile-sub">พื้นเพ: <b>${origin.th}</b></div>
         <div class="profile-perk">${origin.perk}</div>
       </div>
     </div>
@@ -889,10 +943,13 @@ function renderAllMatters(app) {
   const ms = E.matters(S);
   return `
     <h2>เรื่องค้าง (${ms.length})</h2>
-    <p>ไม่ต้องตอบทุกเรื่อง แก้ที่ต้นเหตุแล้วเรื่องค้างจะหายไปเอง</p>
+    <p>ไม่ต้องตอบทุกเรื่อง แก้ที่ต้นเหตุแล้วเรื่องค้างจะหายไปเอง ส่วนเรื่องรอตัดสินใจให้แตะเปิดเพื่อลงคำสั่ง</p>
     ${
       ms
         .map(m => {
+          if (m.isChoice) {
+            return `<button type="button" class="matter-row${m.hot ? ' now' : ''}" data-choice-open="${m.instanceId}">${icon(m.icon || 'star', 28)}<span>${m.title}</span></button>`;
+          }
           const entry = formatEntry(app.bundle, m.isCrisis ? 'crisis' : 'matter', m.on, m.v, { year: S.year });
           const ic = PIN_MAP[m.on]?.[2] || 'alert';
           return `<button type="button" class="matter-row${m.hot ? ' now' : ''}" data-matter="${m.on}">${icon(ic, 28)}<span>${entry?.title || m.on}</span></button>`;
@@ -931,6 +988,7 @@ function renderOneMatter(app) {
 
 function renderEndConfirm(app) {
   const S = app.S;
+  const pendingMandatory = E.getMandatoryPendingChoices(S);
   const warns = [];
   const f = E.forecast(S);
   const idl = E.idle(S);
@@ -980,12 +1038,27 @@ function renderEndConfirm(app) {
   }
   if (S.q === 2 && (S.year >= 1352 || E.foeCount(S) >= 12)) warns.push('ปลายฤดูใบไม้ร่วงจะมีโจรลงมาปล้น');
 
+  const firstPending = pendingMandatory[0];
+  const pendingTitles = pendingMandatory
+    .map(inst => E.CHOICE_DEFS[inst.id]?.title(S, inst.params || {}) || inst.id)
+    .map(t => `<li>${t}</li>`)
+    .join('');
+
   return `
     <h2>จบฤดู${E.SEASONS[S.q]} ค.ศ. ${S.year}</h2>
+    ${
+      pendingMandatory.length > 0
+        ? `<div class="choice-block-warn">
+             <b>ยังมีเรื่องด่วนที่ต้องตัดสินใจก่อนจบฤดู (${pendingMandatory.length} เรื่อง)</b>
+             <ul class="wl" style="margin:6px 0 8px">${pendingTitles}</ul>
+             <button type="button" class="g-btn gold full-btn" id="btn-open-mandatory-choice" data-choice-open="${firstPending.instanceId}">เปิดเรื่องเพื่อตัดสินใจเดี๋ยวนี้</button>
+           </div>`
+        : ''
+    }
     ${warns.length ? `<ul class="wl">${warns.map(w => `<li>${w}</li>`).join('')}</ul>` : '<p class="ok">ไม่พบเรื่องเร่งด่วนค้างอยู่</p>'}
     <div class="two-col-btns">
       <button type="button" class="g-btn paper" id="btn-end-cancel">กลับไปแก้</button>
-      <button type="button" class="g-btn" id="btn-end-go">ยืนยันจบฤดู</button>
+      <button type="button" class="g-btn" id="btn-end-go"${pendingMandatory.length > 0 ? ' disabled' : ''}>ยืนยันจบฤดู</button>
     </div>
   `;
 }
@@ -1039,9 +1112,6 @@ export function attachPanels(app) {
     );
     setLive('rec', `เรียก ${N(app.draft.rec)} คน`);
     setLive('hire', `จ้าง ${N(app.draft.hire)} คน (${N(app.draft.hire * E.FORT.hire)} ตำลึง)`);
-    setLive('draft', `ส่ง ${N(S.local.draft)} คน`);
-    setLive('send', `ส่ง ${N(S.local.send)} สือ`);
-    setLive('sendR', `ส่ง ${N(S.local.sendR)} สือ`);
     setLive('army-split', `${N(E.homeMen(S))} / ${N(E.totalVillageGuards(S))} คน`);
     for (const v of S.local.villages) {
       setLive(`vg-${v.id}`, `เฝ้า ${N(v.guard)} คน (ฐานเหลือ ${N(E.homeMen(S))} คน)`);
@@ -1130,28 +1200,13 @@ export function attachPanels(app) {
       a.updateLive();
       return true;
     }
-    if (id === 'sl-draft') {
-      E.setDraft(S, v);
-      a.updateLive();
-      return true;
-    }
-    if (id === 'sl-send') {
-      E.setSendQuota(S, v);
-      a.updateLive();
-      return true;
-    }
-    if (id === 'sl-send-r') {
-      E.setSendRebel(S, v);
-      a.updateLive();
-      return true;
-    }
     return false;
   };
 
   const prevChange = app.hooks.onChange;
   app.hooks.onChange = (a, e) => {
     if (prevChange?.(a, e)) return true;
-    if (/^(j-|sl-(draft|send|send-r|vg-))/.test(e.target.id)) {
+    if (/^(j-|sl-vg-)/.test(e.target.id)) {
       a.render(true);
       return true;
     }
@@ -1265,6 +1320,19 @@ export function attachPanels(app) {
     }
     if (btn.id === 'btn-promote-county') {
       a.runAction(E.promoteToCounty(S), 'ได้รับแต่งตั้งเป็นนายอำเภอแล้ว! (+1 คำสั่ง/ฤดู)', 'stamp');
+      return true;
+    }
+    if (btn.id === 'btn-declare-independence') {
+      if (!E.canDeclareIndependence(S)) {
+        a.playSfx('error');
+        a.toast('กำลังพลยังไม่พอประกาศอิสรภาพ');
+        return true;
+      }
+      E.enqueueManualChoice(S, 'break-vassalage');
+      a.playSfx('horn');
+      a.mobilePanelOpen = false;
+      a.save();
+      a.render();
       return true;
     }
     if (btn.id === 'btn-do-camp') {

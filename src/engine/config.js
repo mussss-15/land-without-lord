@@ -12,7 +12,7 @@ function deepFreeze(obj) {
 }
 
 export const SAVE_KEY = 'lwl-save-v2';
-export const CURRENT_VERSION = 3;
+export const CURRENT_VERSION = 4;
 
 export const TURN_PHASES = deepFreeze([
   'play',
@@ -289,6 +289,53 @@ export const PLAYER_ORIGINS = deepFreeze({
   },
 });
 
+// เชื้อสายตัวละคร (แยกจากเพศอย่างอิสระ; ช่อง traits เตรียมไว้สำหรับโบนัส/ข้อจำกัดตามชาติพันธุ์ในอัปเดตถัดไป)
+export const ETHNICITIES = deepFreeze({
+  hans: {
+    id: 'hans',
+    th: 'ฮั่นใต้',
+    desc: 'ชาวลุ่มน้ำหวยและเจียงหนาน เชี่ยวชาญการทำนาและคุ้นเคยกับชาวบ้านท้องถิ่น',
+    traits: {},
+  },
+  hann: {
+    id: 'hann',
+    th: 'ฮั่นเหนือ',
+    desc: 'ชาวจงหยวนที่เคยผ่านสงครามชายแดนและระเบียบการปกครองสายเหนือ',
+    traits: {},
+  },
+  semu: {
+    id: 'semu',
+    th: 'เซ่อมู่',
+    desc: 'ตระกูลขุนนางและพ่อค้าจากตะวันตก เชี่ยวชาญการค้าและการคลัง',
+    traits: {},
+  },
+  mong: {
+    id: 'mong',
+    th: 'มองโกล',
+    desc: 'เชื้อสายชนชั้นปกครองแห่งราชวงศ์หยวน คุ้นเคยกับทัพม้าและระบบราชสำนัก',
+    traits: {},
+  },
+});
+
+// จุดยืนทางการเมืองของขุมกำลังผู้เล่น (Single Source of Truth)
+export const PLAYER_STANCES = deepFreeze({
+  independent: {
+    id: 'independent',
+    th: 'ขุมกำลังอิสระ',
+    desc: 'ไม่ขึ้นต่อราชสำนักหรือก๊กใด ใช้กำลังตนเองเป็นหลัก',
+  },
+  court_aligned: {
+    id: 'court_aligned',
+    th: 'อิงราชสำนักหยวน',
+    desc: 'อาศัยบารมีและตำแหน่งทางการของราชสำนักหยวน',
+  },
+  defiant: {
+    id: 'defiant',
+    th: 'แข็งข้อต่อราชสำนัก',
+    desc: 'ไม่ยอมก้มหัวให้ราชสำนักหยวน ยืนหยัดใต้ธงตนเอง',
+  },
+});
+
 // เส้นทางยศ 8 ขั้น (ขั้น 1-4 ทางเดียวกัน, ขั้น 5-8 แยกสายภักดีและสายตั้งตน)
 export const RANK_LADDER = deepFreeze({
   common: [
@@ -399,6 +446,8 @@ export const CONFIG = deepFreeze({
   BUILDINGS,
   FORT,
   PLAYER_ORIGINS,
+  ETHNICITIES,
+  PLAYER_STANCES,
   RANK_LADDER,
   LOY,
   WANT,

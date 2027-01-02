@@ -12,13 +12,15 @@ import {
   seasonIndex,
 } from '../src/engine/state.js';
 
-test('Task 1: config constants are deeply frozen and match calibrated v3 balance', () => {
-  assert.equal(CURRENT_VERSION, 3);
+test('Task 1: config constants are deeply frozen and match calibrated v4 balance', () => {
+  assert.equal(CURRENT_VERSION, 4);
   assert.equal(FORT.close.bothPaidScale, 0.85);
   assert.equal(FORT.close.unpaidScale, 0.6);
   assert.equal(FORT.close.paidThreshold, 0.99);
   assert.equal(LOY.friendDead, -3);
   assert.equal(Object.keys(BUILDINGS).length, 11);
+  assert.equal(Object.keys(CONFIG.ETHNICITIES).length, 4);
+  assert.equal(Object.keys(CONFIG.PLAYER_STANCES).length, 3);
 
   assert.throws(() => { C.quota = 999; }, TypeError);
   assert.throws(() => { FORT.close.bothPaidScale = 0.9; }, TypeError);
@@ -26,6 +28,7 @@ test('Task 1: config constants are deeply frozen and match calibrated v3 balance
   assert.throws(() => { LOY.friendDead = -2; }, TypeError);
   assert.throws(() => { BUILDINGS.canal.wood = 0; }, TypeError);
   assert.throws(() => { CONFIG.C.eat = 0; }, TypeError);
+  assert.throws(() => { CONFIG.ETHNICITIES.hans.th = 'x'; }, TypeError);
 });
 
 test('Task 1: mulberry32 PRNG is deterministic for the same seed', () => {
@@ -48,9 +51,9 @@ test('Task 1: mulberry32 PRNG is deterministic for the same seed', () => {
   assert.equal(new Set(uniq).size, 3);
 });
 
-test('Task 1: initial state matches Save Schema v3 and survives JSON round-trip', () => {
+test('Task 1: initial state matches Save Schema v4 and survives JSON round-trip', () => {
   const S = createInitialState(4821);
-  assert.equal(S.v, 3);
+  assert.equal(S.v, 4);
   assert.equal(S.seed, 4821);
   assert.equal(S.turnPhase, 'play');
   assert.equal(seasonIndex(S), 0);
@@ -59,6 +62,8 @@ test('Task 1: initial state matches Save Schema v3 and survives JSON round-trip'
   assert.equal(S.home.hands, 265);
   assert.equal(S.player.name, 'เฉินอี้');
   assert.equal(S.home.name, 'บ้านหินขาว');
+  assert.equal(S.player.ethnicity, 'hans');
+  assert.equal(S.player.stance, 'independent');
   assert.equal(S.player.age, 24);
   assert.equal(S.local.villages.length, 5);
   assert.deepEqual(
@@ -139,7 +144,7 @@ test('Task 1: activeBattle JSON round-trip and validation rejects SVG/corrupt/ne
   assert.equal(corrupt.ok, false);
   assert.equal(corrupt.error, 'corrupt-json');
 
-  // Migrate v1 save cleanly to v3
+  // Migrate v1 save cleanly to v4 (converting legacy refugee crisis into choiceQueue)
   const v1 = {
     v: 1, seed: 7, year: 1351, q: 1, done: 1,
     civ: 570, hands: 245, men: 30, vet: 1, arms: 0, away: 20,
@@ -157,23 +162,28 @@ test('Task 1: activeBattle JSON round-trip and validation rejects SVG/corrupt/ne
   const migrated = migrateSave(v1);
   assert.equal(migrated.ok, true);
   assert.equal(migrated.migrated, true);
-  assert.equal(migrated.state.v, 3);
+  assert.equal(migrated.state.v, 4);
   assert.equal(migrated.state.factions.yuan.affinity, 58);
-  assert.deepEqual(migrated.state.crisis, { on: 'refugee', n: 460 });
+  assert.equal(migrated.state.crisis, null);
+  assert.equal(migrated.state.local.choiceQueue.some(x => x.id === 'refugee-wave' && x.params.crowd === 460), true);
   assert.equal(migrated.state.local.villages.length, 5);
 
-  // Migrate v2 save cleanly to v3
+  // Migrate v2 save cleanly to v4
   const v2 = JSON.parse(serializeSave(createInitialState(8)));
   v2.v = 2;
   delete v2.home.name;
   delete v2.player.origin;
   delete v2.player.stats;
+  delete v2.player.ethnicity;
+  delete v2.player.stance;
   delete v2.sandbox;
   const migrated2 = migrateSave(v2);
   assert.equal(migrated2.ok, true);
-  assert.equal(migrated2.state.v, 3);
+  assert.equal(migrated2.state.v, 4);
   assert.ok(migrated2.state.home.name);
   assert.ok(migrated2.state.player.stats);
+  assert.equal(migrated2.state.player.ethnicity, 'hans');
+  assert.equal(migrated2.state.player.stance, 'independent');
   assert.ok(migrated2.state.sandbox);
 });
 
@@ -1107,15 +1117,17 @@ test('Task 5: 3-beat events, Summer 1351 red-turban -> refugee order, news dedup
   assert.equal(S.world.cities.yingzhou.own, 'rebel');
   assert.equal(S.world.modifiers.ricePriceMult, 1.3);
   assert.equal(S.world.modifiers.ricePriceUntil, 2);
-  assert.equal(S.crisis?.on, 'refugee');
+  assert.equal(S.crisis, null);
+  assert.equal(S.local.choiceQueue.some(x => x.id === 'refugee-wave'), true, 'Summer 1351 must enqueue refugee-wave Choice Event');
 
   // Duplicate news (1351 m5) must be filtered out because red-turban fired!
   const summer1351News = getSeasonNews(bundle, S, 1351, 1);
   assert.equal(summer1351News.some(n => n.y === 1351 && n.m === 5), false, '1351 m5 duplicate news must be filtered out');
 
-  // Acknowledge modal
+  // Acknowledge modal -> refugee-wave becomes active choice immediately
   EngineAPI.acknowledgeEventModal(S);
   assert.equal(S.events.activeModal, null);
+  assert.equal(EngineAPI.getActiveChoiceInstance(S)?.id, 'refugee-wave');
 });
 
 test('Task 5: Year 1 strictly skips Step 13 (no mood recovery, no heart<12 flee, no fort check)', () => {
@@ -1443,6 +1455,222 @@ test('v3: stripOfficer cap persists, moveOfficer gives +10 village guard, labor 
   B.local.campCleared = true;
   assert.equal(EngineAPI.titles(B).includes('bandit-hunter'), true);
 });
+
+// ==================== Milestone A (v4) Tests ====================
+
+test('Milestone A: Save Schema v3 -> v4 migration preserves semu-f ethnicity, maps path -> stance, converts refugee crisis, and validates mid-choice/mid-outcome', () => {
+  const v3 = JSON.parse(serializeSave(createInitialState(99, { face: 'semu-f', gender: 'f', ethnicity: 'semu' })));
+  v3.v = 3;
+  v3.q = 1;
+  v3.player.path = 'loyal';
+  delete v3.player.ethnicity;
+  delete v3.player.stance;
+  delete v3.local.choiceQueue;
+  delete v3.local.lastChoiceOutcome;
+  delete v3.local.choiceHistory;
+  delete v3.local.dutyState;
+  delete v3.local.pendingWorldDispatches;
+  v3.crisis = { on: 'refugee', n: 380 };
+
+  const res = migrateSave(v3);
+  assert.equal(res.ok, true);
+  assert.equal(res.state.v, 4);
+  assert.equal(res.state.player.ethnicity, 'semu', 'must parse ethnicity from face=semu-f');
+  assert.equal(res.state.player.gender, 'f');
+  assert.equal(res.state.player.stance, 'court_aligned', 'must map legacy path=loyal -> court_aligned');
+  assert.equal(res.state.crisis, null, 'legacy refugee crisis must migrate into choiceQueue');
+  assert.equal(res.state.local.choiceQueue.length, 1);
+  assert.equal(res.state.local.choiceQueue[0].id, 'refugee-wave');
+  assert.equal(res.state.local.choiceQueue[0].params.crowd, 380);
+  assert.equal(validateSave(res.state).ok, true);
+
+  // Path rebel -> defiant
+  const v3Rebel = JSON.parse(serializeSave(createInitialState(100)));
+  v3Rebel.v = 3;
+  v3Rebel.player.path = 'rebel';
+  delete v3Rebel.player.stance;
+  const resRebel = migrateSave(v3Rebel);
+  assert.equal(resRebel.ok, true);
+  assert.equal(resRebel.state.player.stance, 'defiant');
+
+  // Validate mid-outcome save passes validateSave & JSON round-trip with no SVG
+  const S = res.state;
+  const inst = EngineAPI.getActiveChoiceInstance(S);
+  assert.ok(inst);
+  const resolved = EngineAPI.resolveChoice(S, inst.instanceId, 'open-all');
+  assert.equal(resolved.ok, true);
+  assert.ok(S.local.lastChoiceOutcome);
+  const check = validateSave(S);
+  assert.equal(check.ok, true, `Mid-outcome validateSave failed: ${check.issues.join(', ')}`);
+  const rt = parseSave(serializeSave(S));
+  assert.equal(rt.ok, true);
+  assert.deepEqual(rt.state.local.lastChoiceOutcome, S.local.lastChoiceOutcome);
+});
+
+test('Milestone A: validateChoiceRegistry passes 100% against real catalog.json and zero-resource state (INV-1 & INV-5)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const catalog = JSON.parse(readFileSync(path.join(REPO_ROOT, 'game-kit/catalog.json'), 'utf8'));
+
+  const zeroState = createInitialState(7);
+  zeroState.home.civ = 0;
+  zeroState.home.hands = 0;
+  zeroState.home.men = 0;
+  zeroState.home.arms = 0;
+  zeroState.home.house = 0;
+  zeroState.home.store = 0;
+  zeroState.home.silver = 0;
+  zeroState.home.wood = 0;
+  zeroState.home.iron = 0;
+  zeroState.local.crowd = 300;
+  zeroState.local.draftDue = 40;
+  zeroState.local.quotaDue = 180;
+  zeroState.local.rebelDue = 140;
+
+  const check = EngineAPI.validateChoiceRegistry(catalog, zeroState);
+  assert.equal(check.ok, true, `Choice registry invalid:\n${check.issues.join('\n')}`);
+  assert.equal(Object.keys(EngineAPI.CHOICE_DEFS).length, 10);
+});
+
+test('Milestone A: Choice Engine determinism, idempotency, defer/reopen, and zero spoiler view model', () => {
+  const S1 = createInitialState(77);
+  const S2 = createInitialState(77);
+  S1.q = 1; S1.done = 1;
+  S2.q = 1; S2.done = 1;
+  EngineAPI.startSeason(S1);
+  EngineAPI.startSeason(S2);
+
+  const inst1 = EngineAPI.getActiveChoiceInstance(S1);
+  const inst2 = EngineAPI.getActiveChoiceInstance(S2);
+  assert.equal(inst1.id, 'refugee-wave');
+  assert.deepEqual(inst1, inst2);
+
+  // View model must NOT expose resolver functions
+  const view = EngineAPI.getChoiceView(S1, inst1);
+  assert.equal(view.canDefer, true);
+  assert.ok(view.options.length >= 3);
+  for (const opt of view.options) {
+    assert.equal(typeof opt.resolve, 'undefined');
+    assert.ok(opt.costText.length > 0);
+    assert.ok(opt.hint.length > 0);
+  }
+
+  // Defer -> moves to deferred list and appears in matters(S) -> reopen restores active
+  assert.equal(EngineAPI.deferActiveChoice(S1, inst1.instanceId), true);
+  assert.equal(EngineAPI.getActiveChoiceInstance(S1), null);
+  assert.equal(EngineAPI.getDeferredChoices(S1).length, 1);
+  assert.equal(EngineAPI.matters(S1).some(m => m.isChoice && m.instanceId === inst1.instanceId), true);
+  assert.equal(EngineAPI.openDeferredChoice(S1, inst1.instanceId), true);
+  assert.equal(EngineAPI.getActiveChoiceInstance(S1)?.instanceId, inst1.instanceId);
+
+  // Determinism: identical seed + option -> identical state & outcome bullets
+  const r1 = EngineAPI.resolveChoice(S1, inst1.instanceId, 'admit-fit');
+  const r2 = EngineAPI.resolveChoice(S2, inst2.instanceId, 'admit-fit');
+  assert.equal(r1.ok, true);
+  assert.deepEqual(r1.outcome, r2.outcome);
+  assert.equal(S1.home.civ, S2.home.civ);
+  assert.equal(S1.home.hands, S2.home.hands);
+  assert.equal(S1.local.foes, S2.local.foes);
+
+  // Idempotency: resolving the same instanceId again does nothing and returns idempotent: true
+  const civSnap = S1.home.civ;
+  const dup = EngineAPI.resolveChoice(S1, inst1.instanceId, 'admit-fit');
+  assert.equal(dup.ok, false);
+  assert.equal(dup.idempotent, true);
+  assert.equal(S1.home.civ, civSnap);
+});
+
+test('Milestone A: Legacy slider clean-cut prevents double deductions and supports Choice outcomes in askList & forecast', () => {
+  // 1. Spring corvee resolved via Choice -> resolveSeasonEconomy must NOT deduct civ/hands a second time
+  const S = createInitialState(19);
+  EngineAPI.startSeason(S);
+  const corvee = EngineAPI.getActiveChoiceInstance(S);
+  assert.equal(corvee.id, 'yuan-corvee');
+  const rCorvee = EngineAPI.resolveChoice(S, corvee.instanceId, 'bribe_half');
+  assert.equal(rCorvee.ok, true);
+  assert.equal(S.local.dutyState.draftDone, true);
+  assert.equal(S.local.dutyState.draftOutcome, 'bribe_half');
+  const civAfterChoice = S.home.civ;
+  const awayAfterChoice = S.home.away;
+  assert.equal(EngineAPI.idle(S) >= 0, true, 'trimJobs must prevent negative idle hands after corvee');
+  resolveSeasonEconomy(S);
+  assert.equal(S.home.civ, civAfterChoice, 'resolveSeasonEconomy must not double-deduct corvee civ');
+  assert.equal(S.home.away, awayAfterChoice, 'resolveSeasonEconomy must not double-count corvee away');
+
+  // 2. Autumn quota + rebel resolved via Choice -> no double store deduction in resolveSeasonEconomy/resolvePostFoodEconomy, forecast accurate
+  const A = createInitialState(23);
+  A.year = 1352;
+  A.q = 2;
+  A.done = 6;
+  A.home.store = 1200;
+  A.home.silver = 400;
+  A.local.rebelUnlocked = true;
+  A.local.quotaDue = 200;
+  A.local.rebelDue = 150;
+  EngineAPI.startSeason(A);
+
+  const qInst = A.local.choiceQueue.find(x => x.id === 'yuan-tax-envoy');
+  const rInst = A.local.choiceQueue.find(x => x.id === 'rebel-grain-ask');
+  assert.ok(qInst && rInst);
+  assert.equal(EngineAPI.resolveChoice(A, qInst.instanceId, 'silver_comp').ok, true);
+  EngineAPI.acknowledgeChoiceOutcome(A);
+  assert.equal(EngineAPI.resolveChoice(A, rInst.instanceId, 'full').ok, true);
+  EngineAPI.acknowledgeChoiceOutcome(A);
+
+  const f = forecast(A);
+  const storeBefore = A.home.store;
+  const rep = resolveSeasonEconomy(A);
+  resolvePostFoodEconomy(A, rep);
+  assert.equal(Math.round(A.home.store - storeBefore), f.store, 'forecast must match actual store delta with zero double deduction');
+
+  // 3. askList(S) passes on Choice outcomes silver_comp and bribe_half
+  A.local.dutyState.draftOutcome = 'bribe_half';
+  A.local.dutyState.quotaOutcome = 'silver_comp';
+  const checklist = askList(A);
+  assert.equal(checklist[0][1], true, 'silver_comp must satisfy quota check in askList');
+  assert.equal(checklist[1][1], true, 'bribe_half must satisfy draft check in askList');
+
+  // 4. matters(S) must NOT emit deleted legacy draft/quota/rebel-ask/both-paid matters
+  const mKeys = EngineAPI.matters(A).map(m => m.on);
+  for (const legacyKey of ['draft', 'quota', 'rebel-ask', 'both-paid']) {
+    assert.equal(mKeys.includes(legacyKey), false, `matters(S) must not emit legacy slider key "${legacyKey}"`);
+  }
+});
+
+test('Milestone A: Political stance gating skips Yuan demands when defiant/rebel-vassal, and break-vassalage clears lord cleanly', () => {
+  // When lord === 'rebel' or stance === 'defiant', Yuan corvee & tax envoy are skipped
+  const D = createInitialState(41);
+  D.year = 1354;
+  D.q = 0;
+  D.done = 12;
+  EngineAPI.setPlayerStance(D, 'defiant');
+  EngineAPI.startSeason(D);
+  assert.equal(D.local.choiceQueue.some(x => x.id === 'yuan-corvee'), false);
+  assert.equal(D.local.dutyState.draftOutcome, 'skipped');
+
+  D.q = 2;
+  D.done = 14;
+  EngineAPI.startSeason(D);
+  assert.equal(D.local.choiceQueue.some(x => x.id === 'yuan-tax-envoy'), false);
+  assert.equal(D.local.dutyState.quotaOutcome, 'skipped');
+
+  // Vassal break-vassalage flow
+  const V = createInitialState(42);
+  V.year = 1355;
+  V.tier = 2;
+  V.home.men = 160;
+  V.diplomacy.lord = 'rebel';
+  assert.equal(EngineAPI.canDeclareIndependence(V), true);
+  const inst = EngineAPI.enqueueManualChoice(V, 'break-vassalage');
+  assert.ok(inst);
+  const res = EngineAPI.resolveChoice(V, inst.instanceId, 'declare-now');
+  assert.equal(res.ok, true);
+  assert.equal(V.diplomacy.lord, null);
+  assert.equal(V.diplomacy.declaredIndependent, true);
+  assert.equal(V.player.stance, 'defiant');
+  assert.equal(V.player.path, 'rebel');
+  assert.equal(EngineAPI.canDeclareIndependence(V), false);
+});
+
 
 
 
