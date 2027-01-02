@@ -1,4 +1,5 @@
-// หน้าอีเวนท์ทางเลือก (2 ขั้น: เลือก -> ผลลัพธ์), วิกฤตสองทูต, อีเวนท์ใหญ่เต็มจอ, ม้วนสรุปสิ้นฤดู และหมุดหมายปลายปี 1353
+// หน้าอีเวนท์ใหญ่, Local Incidents, Story Dilemmas (2 ขั้น), Climax สองทูต (4 ชอยส์), ม้วนสรุปสิ้นฤดู และหน้าจบเดโม่ ค.ศ. 1353
+// โครงสร้าง 3 ชั้นเหมือนกันทุกโมดัล (.overlay-pic + .overlay-body + sticky .overlay-foot) พร้อม Full-Bleed บนมือถือ
 
 import * as E from '../engine/index.js';
 import { formatEntry, getSeasonNews } from '../content/loader.js';
@@ -14,23 +15,71 @@ function renderEventModal(app) {
   const hasFirst = Boolean(ev.picture_first) && app.draft.eventStep === 0;
   const picRef = hasFirst ? ev.picture_first : ev.picture;
   const picSvg = picRef ? sliceSvg(picture(picRef, S.player.gender)) : '';
-
   const changesHtml = (ev.changes || []).map(line => `<li>${line}</li>`).join('');
 
   return `
     <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="${ev.title}" id="modal-event">
-      <div class="overlay-inner">
+      <div class="overlay-inner overlay-flex">
         ${picSvg ? `<div class="overlay-pic">${picSvg}</div>` : ''}
-        <p class="badge gold">เหตุการณ์แผ่นดิน · ฤดู${E.SEASONS[S.q]} ค.ศ. ${ev.y}</p>
-        <h2>${ev.title}</h2>
-        ${
-          hasFirst
-            ? `<p>ม้าเร็วจากแนวหน้าควบฝ่าฝุ่นเข้าประตูเมือง พร้อมข่าวที่เปลี่ยนโฉมแผ่นดิน...</p>
-               <button type="button" class="g-btn full-btn" id="btn-event-next">เปิดอ่านสาร</button>`
-            : `<p>${ev.text}</p>
-               ${changesHtml ? `<h3>ผลกระทบต่อพื้นที่</h3><ul class="wl">${changesHtml}</ul>` : ''}
-               <button type="button" class="g-btn full-btn" id="btn-event-ack">รับทราบ</button>`
-        }
+        <div class="overlay-body">
+          <p class="badge gold">เหตุการณ์แผ่นดิน · ฤดู${E.SEASONS[S.q]} ค.ศ. ${ev.y}</p>
+          <h2>${ev.title}</h2>
+          ${
+            hasFirst
+              ? '<p class="choice-body">ม้าเร็วจากแนวหน้าควบฝ่าฝุ่นเข้าประตูเมือง พร้อมข่าวที่เปลี่ยนโฉมแผ่นดิน...</p>'
+              : `<p class="choice-body">${ev.text}</p>
+                 ${changesHtml ? `<h3>ผลกระทบต่อพื้นที่</h3><ul class="wl">${changesHtml}</ul>` : ''}`
+          }
+        </div>
+        <div class="overlay-foot">
+          ${
+            hasFirst
+              ? '<button type="button" class="g-btn gold full-btn" id="btn-event-next">เปิดอ่านสาร</button>'
+              : '<button type="button" class="g-btn gold full-btn" id="btn-event-ack">รับทราบ</button>'
+          }
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderIncidentModal(app, inc) {
+  const S = app.S;
+  if (!inc) return '';
+  const picSvg = inc.picture ? sliceSvg(picture(inc.picture, S.player.gender)) : '';
+  const speaker = inc.speakerRole ? npcPortrait(inc.speakerRole, inc.speakerSeed || 1, 'neutral') : null;
+  const bulletIcon = kind => (kind === 'good' ? 'approve' : kind === 'bad' ? 'alert' : 'star');
+
+  return `
+    <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="${inc.title}" id="modal-incident" data-incident-id="${inc.id}" data-instance-id="${inc.instanceId}">
+      <div class="overlay-inner overlay-flex">
+        ${picSvg ? `<div class="overlay-pic">${picSvg}</div>` : ''}
+        <div class="overlay-body">
+          <div class="choice-speaker">
+            ${speaker ? `<div class="choice-speaker-face">${speaker.svg}</div>` : ''}
+            <div class="choice-speaker-meta">
+              <span class="badge warn">รายงานเหตุการณ์ · ฤดู${E.SEASONS[S.q]} ค.ศ. ${S.year}</span>
+              ${speaker ? `<b>${speaker.name}</b><small>${speaker.job}</small>` : ''}
+            </div>
+          </div>
+          <h2>${inc.title}</h2>
+          <p class="choice-body">${inc.text}</p>
+          ${
+            inc.bullets?.length
+              ? `<ul class="outcome-bullets">
+                   ${inc.bullets
+                     .map(
+                       b =>
+                         `<li class="outcome-bullet ${b.kind || 'warn'}">${icon(bulletIcon(b.kind), 18)}<span>${b.text}</span></li>`,
+                     )
+                     .join('')}
+                 </ul>`
+              : ''
+          }
+        </div>
+        <div class="overlay-foot">
+          <button type="button" class="g-btn gold full-btn" id="btn-incident-ack" data-incident-ack="${inc.instanceId}">รับทราบ</button>
+        </div>
       </div>
     </div>
   `;
@@ -46,38 +95,40 @@ function renderChoiceModal(app, inst) {
 
   return `
     <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="${v.title}" id="modal-choice" data-choice-id="${v.id}" data-instance-id="${v.instanceId}">
-      <div class="overlay-inner">
+      <div class="overlay-inner overlay-flex">
         ${picSvg ? `<div class="overlay-pic">${picSvg}</div>` : ''}
-        <div class="choice-speaker">
-          ${speaker ? `<div class="choice-speaker-face">${speaker.svg}</div>` : ''}
-          <div class="choice-speaker-meta">
-            <span class="badge ${v.mandatory ? 'warn' : 'gold'}">${catLabel} · ฤดู${E.SEASONS[S.q]} ค.ศ. ${S.year}</span>
-            ${speaker ? `<b>${speaker.name}</b><small>${speaker.job}</small>` : ''}
+        <div class="overlay-body">
+          <div class="choice-speaker">
+            ${speaker ? `<div class="choice-speaker-face">${speaker.svg}</div>` : ''}
+            <div class="choice-speaker-meta">
+              <span class="badge ${v.mandatory ? 'warn' : 'gold'}">${catLabel} · ฤดู${E.SEASONS[S.q]} ค.ศ. ${S.year}</span>
+              ${speaker ? `<b>${speaker.name}</b><small>${speaker.job}</small>` : ''}
+            </div>
           </div>
-        </div>
-        <h2>${v.title}</h2>
-        <p class="choice-body">${v.text}</p>
-        <div class="choice-list" role="group" aria-label="ทางเลือกในการสั่งการ">
-          ${v.options
-            .map(
-              opt => `
-                <button type="button" class="choice-card tone-${opt.tone}" data-choice-opt="${v.instanceId}|${opt.id}"${opt.disabled ? ' disabled' : ''}>
-                  <div class="choice-card-top">
-                    <span class="choice-label">${opt.label}</span>
-                    ${opt.costText ? `<span class="choice-cost">${opt.costText}</span>` : ''}
-                  </div>
-                  ${opt.hint ? `<span class="choice-hint">${opt.hint}</span>` : ''}
-                  ${opt.disabledReason ? `<span class="choice-disabled-note">${opt.disabledReason}</span>` : ''}
-                </button>
-              `,
-            )
-            .join('')}
+          <h2>${v.title}</h2>
+          <p class="choice-body">${v.text}</p>
+          <div class="choice-list" role="group" aria-label="ทางเลือกในการสั่งการ">
+            ${v.options
+              .map(
+                opt => `
+                  <button type="button" class="choice-card tone-${opt.tone}" data-choice-opt="${v.instanceId}|${opt.id}"${opt.disabled ? ' disabled' : ''}>
+                    <div class="choice-card-top">
+                      <span class="choice-label">${opt.label}</span>
+                      ${opt.costText ? `<span class="choice-cost">${opt.costText}</span>` : ''}
+                    </div>
+                    ${opt.hint ? `<span class="choice-hint">${opt.hint}</span>` : ''}
+                    ${opt.disabledReason ? `<span class="choice-disabled-note">${opt.disabledReason}</span>` : ''}
+                  </button>
+                `,
+              )
+              .join('')}
+          </div>
         </div>
         ${
           v.canDefer
-            ? `<div class="choice-defer-wrap">
+            ? `<div class="overlay-foot">
                  <button type="button" class="g-btn paper full-btn" id="btn-choice-defer" data-choice-defer="${v.instanceId}">ดูสภาพเมืองก่อน</button>
-                 <small class="choice-defer-note">${v.mandatory ? 'พับเรื่องไว้เป็นหมุดบนเมืองได้ แต่ต้องกลับมาตัดสินใจก่อนจบฤดู' : 'พับเก็บไว้เป็นหมุดบนเมืองเพื่อค่อยเปิดดูภายหลังได้'}</small>
+                 <small class="choice-defer-note">${v.mandatory ? 'พับไว้เป็นหมุดบนเมืองได้ แต่ต้องกลับมาตัดสินใจก่อนจบฤดู' : 'พับไว้เป็นหมุดบนเมืองเพื่อเปิดดูภายหลังได้'}</small>
                </div>`
             : ''
         }
@@ -95,103 +146,94 @@ function renderChoiceOutcomeModal(app, outcome) {
 
   return `
     <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="ผลการตัดสินใจ" id="modal-choice-outcome" data-choice-id="${outcome.id}" data-instance-id="${outcome.instanceId}">
-      <div class="overlay-inner">
+      <div class="overlay-inner overlay-flex anim-outcome">
         ${picSvg ? `<div class="overlay-pic">${picSvg}</div>` : ''}
-        <div class="choice-speaker">
-          ${speaker ? `<div class="choice-speaker-face">${speaker.svg}</div>` : ''}
-          <div class="choice-speaker-meta">
-            <span class="badge us">ผลการตัดสินใจ · ฤดู${E.SEASONS[S.q]} ค.ศ. ${S.year}</span>
-            ${speaker ? `<b>${speaker.name}</b><small>${speaker.job}</small>` : ''}
+        <div class="overlay-body">
+          <div class="choice-speaker">
+            ${speaker ? `<div class="choice-speaker-face">${speaker.svg}</div>` : ''}
+            <div class="choice-speaker-meta">
+              <span class="badge us">ผลการตัดสินใจ · ฤดู${E.SEASONS[S.q]} ค.ศ. ${S.year}</span>
+              ${speaker ? `<b>${speaker.name}</b><small>${speaker.job}</small>` : ''}
+            </div>
           </div>
+          <h2>${outcome.title}</h2>
+          <div class="outcome-chosen"><b>คำสั่งของท่าน:</b> ${outcome.choiceLabel}</div>
+          <p class="outcome-summary">${outcome.summary}</p>
+          ${
+            outcome.bullets?.length
+              ? `<ul class="outcome-bullets">
+                   ${outcome.bullets
+                     .map(
+                       b =>
+                         `<li class="outcome-bullet ${b.kind || 'warn'}">${icon(bulletIcon(b.kind), 18)}<span>${b.text}</span></li>`,
+                     )
+                     .join('')}
+                 </ul>`
+              : ''
+          }
         </div>
-        <h2>${outcome.title}</h2>
-        <div class="outcome-chosen"><b>คำสั่งของท่าน:</b> ${outcome.choiceLabel}</div>
-        <p class="outcome-summary">${outcome.summary}</p>
-        ${
-          outcome.bullets?.length
-            ? `<ul class="outcome-bullets">
-                 ${outcome.bullets
-                   .map(
-                     b =>
-                       `<li class="outcome-bullet ${b.kind || 'warn'}">${icon(bulletIcon(b.kind), 18)}<span>${b.text}</span></li>`,
-                   )
-                   .join('')}
-               </ul>`
-            : ''
-        }
-        <button type="button" class="g-btn gold full-btn" id="btn-choice-ack" style="margin-top:10px">รับทราบ</button>
+        <div class="overlay-foot">
+          <button type="button" class="g-btn gold full-btn" id="btn-choice-ack">รับทราบ</button>
+        </div>
       </div>
     </div>
   `;
 }
 
+// Climax ปลายปี 1353: 4 ทางเลือกกลยุทธ์ (แทนสไลเดอร์ 4 เส้นและไม่เฉลยยอดศัตรูล่วงหน้า)
 function renderTwoEnvoysModal(app) {
   const S = app.S;
-  const crisis = S.crisis;
-  const askRice = crisis.rice;
-  const askMen = crisis.men;
-  const entry = formatEntry(app.bundle, 'crisis', 'two-envoys', { rice: askRice, men: askMen }, { year: S.year });
-  const of = app.draft.envoys;
-
-  const maxYuanRice = Math.min(askRice, Math.max(0, Math.floor(S.home.store) - of.rebelRice));
-  const maxRebelRice = Math.min(askRice, Math.max(0, Math.floor(S.home.store) - of.yuanRice));
-  const maxYuanMen = Math.min(askMen, Math.max(0, S.home.men - of.rebelMen));
-  const maxRebelMen = Math.min(askMen, Math.max(0, S.home.men - of.yuanMen));
+  const view = E.getTwoEnvoysClimaxOptions(S);
+  const stanceMeta = E.getStanceMeta(S.player.stance);
+  const yuanWord = E.word('court', S.factions.yuan.affinity);
+  const rebelWord = E.word('rebel', S.local.rebelAffinity);
 
   return `
-    <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="ใบสั่งสองทูต" id="modal-envoys">
-      <div class="overlay-inner">
+    <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="ทูตสองฝ่ายปลายปี 1353" id="modal-envoys">
+      <div class="overlay-inner overlay-flex">
         <div class="overlay-pic">${sliceSvg(picture('story:envoy', S.player.gender))}</div>
-        <p class="badge gold">วิกฤตปลายปี · ฤดูหนาว ค.ศ. 1353</p>
-        <h2>${entry?.title || 'ทูตสองฝ่ายมาถึงวันเดียวกัน'}</h2>
-        <p>${entry?.text || ''}</p>
-        <p class="warn">ก่อนตั้งรับศึก ทหารเฝ้าหมู่บ้านทุกแห่งจะถูกเรียกกลับเข้ากำแพงป้อมทั้งหมด</p>
-
-        <div class="vill-card envoys-sticky" data-live="envoys-preview"></div>
-
-        <h3>ฝ่ายราชสำนักหยวน (ขอข้าว ${N(askRice)} สือ · ทหาร ${N(askMen)} คน)</h3>
-        <label class="sl-lab" for="sl-env-yr"><b>ส่งข้าวให้หยวน</b><span data-live="env-yr">${N(of.yuanRice)} สือ</span></label>
-        <input class="g-range" type="range" id="sl-env-yr" min="0" max="${maxYuanRice}" value="${Math.min(of.yuanRice, maxYuanRice)}">
-        <label class="sl-lab" for="sl-env-ym"><b>ส่งทหารให้หยวน</b><span data-live="env-ym">${N(of.yuanMen)} คน</span></label>
-        <input class="g-range" type="range" id="sl-env-ym" min="0" max="${maxYuanMen}" value="${Math.min(of.yuanMen, maxYuanMen)}">
-
-        <h3>ฝ่ายโพกผ้าแดง (ขอข้าว ${N(askRice)} สือ · ทหาร ${N(askMen)} คน)</h3>
-        <label class="sl-lab" for="sl-env-rr"><b>ส่งข้าวให้ผ้าแดง</b><span data-live="env-rr">${N(of.rebelRice)} สือ</span></label>
-        <input class="g-range" type="range" id="sl-env-rr" min="0" max="${maxRebelRice}" value="${Math.min(of.rebelRice, maxRebelRice)}">
-        <label class="sl-lab" for="sl-env-rm"><b>ส่งทหารให้ผ้าแดง</b><span data-live="env-rm">${N(of.rebelMen)} คน</span></label>
-        <input class="g-range" type="range" id="sl-env-rm" min="0" max="${maxRebelMen}" value="${Math.min(of.rebelMen, maxRebelMen)}">
-
-        <button type="button" class="g-btn danger full-btn" id="btn-envoys-submit" style="margin-top:10px">ลงตราสั่งการและขึ้นตั้งรับบนกำแพง</button>
+        <div class="overlay-body">
+          <p class="badge warn">ชั่วโมงตัดสินชะตา · ฤดูหนาว ค.ศ. 1353</p>
+          <h2>ทูตหยวนและผู้แทนผ้าแดงมาถึงหน้าป้อมพร้อมกัน</h2>
+          <p class="choice-body">
+            พายุฤดูหนาวปี 1353 พัดกระหน่ำหน้ากำแพงดิน ทูตจากราชสำนักหยวนและผู้แทนกองผ้าแดงต่างเรียกร้องเสบียงและกำลังพลในวันเดียวกัน
+            ผลการกระทำตลอด 3 ปีที่ผ่านมาจะชี้ชะตาว่าฝ่ายใดยอมส่งกองหนุนมาช่วย และฝ่ายใดจะบุกประชิดกำแพง
+          </p>
+          <ul class="kv">
+            <li>จุดยืนปัจจุบัน <b>${stanceMeta.th}</b></li>
+            <li>ท่าทีราชสำนักหยวน <b>${yuanWord}</b></li>
+            <li>ท่าทีฝ่ายโพกผ้าแดง <b>${rebelWord}</b></li>
+            <li>เสบียงยุ้งหลวง / ทหารรวม <b>${N(S.home.store)} สือ / ${N(S.home.men)} คน</b></li>
+          </ul>
+          <p class="hint-line">ก่อนเปิดศึก ทหารเฝ้าหมู่บ้านทุกแห่งจะถูกเรียกกลับเข้ากำแพงป้อมทั้งหมด</p>
+          <div class="choice-list" role="group" aria-label="เลือกคำตอบต่อสองทูต">
+            ${view.options
+              .map(
+                opt => `
+                  <button type="button" class="choice-card tone-${opt.tone}" data-envoys-choice="${opt.id}"${opt.disabled ? ' disabled' : ''}>
+                    <div class="choice-card-top">
+                      <span class="choice-label">${opt.label}</span>
+                      <span class="choice-cost">${opt.costText}</span>
+                    </div>
+                    <span class="choice-hint">${opt.hint}</span>
+                    ${opt.disabledReason ? `<span class="choice-disabled-note">${opt.disabledReason}</span>` : ''}
+                  </button>
+                `,
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="overlay-foot">
+          <small class="choice-defer-note">เลือกคำสั่งด้านบนเพื่อลงตราและขึ้นประจำแนวรบบนกำแพงดินทันที</small>
+        </div>
       </div>
     </div>
-  `;
-}
-
-function renderEnvoysPreviewHtml(S, offers) {
-  const ev = E.evaluateTwoEnvoys(S, offers);
-  const attackerName = E.FACTION_NAMES[ev.attacker] || ev.attacker;
-  const modeLabel =
-    ev.mode === 'both'
-      ? 'ส่งครบทั้งสองฝ่าย (ทั้งคู่ระแวง ไร้ทัพหนุน)'
-      : ev.mode === 'one'
-        ? `เลือกข้างฝ่าย${E.FACTION_NAMES[ev.gaveTo]}${ev.helpMen ? ` · ได้ทัพหนุน +${ev.helpMen} คน` : ''}`
-        : 'ไม่ยอมส่งครบให้ฝ่ายใด (ไร้ทัพหนุน ศึกหนักกว่าปกติ)';
-
-  return `
-    <b>ประเมินสถานการณ์ก่อนเปิดศึก</b>
-    <ul class="kv" style="margin-top:6px">
-      <li>ท่าทีของเรา <b>${modeLabel}</b></li>
-      <li>ฝ่ายที่จะยกมาตีป้อม <b class="bad">ฝ่าย${attackerName}</b></li>
-      <li>กำลังผู้บุกที่คาด <b class="bad" id="envoys-foe-total">ราว ${N(ev.foeTotal)} คน</b></li>
-      <li>กำลังป้องกันบนกำแพง <b>${N(ev.defenders)} คน</b></li>
-      <li>ข้าวยุ้งหลวงคงเหลือ <b>${N(ev.remainingStore)} สือ</b></li>
-    </ul>
   `;
 }
 
 function renderSeasonReportModal(app) {
   const S = app.S;
-  const rep = S.lastReport || { y: S.year, q: S.q, built: [], battles: [], rumors: [], officerEvents: [] };
+  const rep = S.lastReport || { y: S.year, q: S.q, built: [], battles: [], rumors: [], officerEvents: [], worldDispatches: [], claimedMissions: [] };
   const row = (label, val, bad = false) => (val ? `<li class="${bad ? 'bad' : ''}">${label}<b>${val}</b></li>` : '');
 
   const battleLabel = where =>
@@ -204,6 +246,24 @@ function renderSeasonReportModal(app) {
         b.win ? `เสียทหาร ${N(b.dead)} คน` : b.loot ? `เสียข้าว ${N(b.loot)} สือ · เสียทหาร ${N(b.dead)} คน` : `เสียทหาร ${N(b.dead)} คน`,
         !b.win,
       ),
+    )
+    .join('');
+
+  const dispatchesHtml = (rep.worldDispatches || [])
+    .map(
+      d => `
+        <div class="dispatch-card">
+          <span class="badge gold">ข่าวแผ่นดินจากทางหลวง · ค.ศ. ${d.y}</span>
+          <b>${d.title}</b>
+          <p>${d.text}</p>
+        </div>
+      `,
+    )
+    .join('');
+
+  const claimedHtml = (rep.claimedMissions || [])
+    .map(
+      m => `<p class="ln" style="border-left-color:#1f5f40"><b>ภารกิจสำเร็จ:</b> ${m.title} (${m.rewardText})</p>`,
     )
     .join('');
 
@@ -240,60 +300,63 @@ function renderSeasonReportModal(app) {
 
   return `
     <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="ม้วนสรุปสิ้นฤดู" id="modal-report">
-      <div class="overlay-inner g-scroll">
-        <h2>สิ้นฤดู${E.SEASONS[rep.q]} ค.ศ. ${rep.y}</h2>
-        <ul class="kv">
-          ${row('เกี่ยวข้าวได้', rep.harvest && `${N(rep.harvest)} สือ`)}
-          ${row('ภาษีเข้ายุ้งหลวง', rep.tax && `${N(rep.tax)} สือ`)}
-          ${row('ล้นยุ้ง เสียไป', rep.spoil && `${N(rep.spoil)} สือ`, true)}
-          ${row('ส่งส่วยหยวน', rep.sent && `${N(rep.sent)} สือ`)}
-          ${row('ส่งข้าวผ้าแดง', rep.sentRebel && `${N(rep.sentRebel)} สือ`)}
-          ${row('ได้ไม้จากป่า', rep.wood && `${N(rep.wood)} ท่อน`)}
-          ${row('ได้เงินงานช่าง', rep.silver && `${N(rep.silver)} ตำลึง`)}
-          ${row('รายได้หมู่บ้านการค้า', rep.villageSilver && `${N(rep.villageSilver)} ตำลึง`)}
-          ${row('ทำอาวุธใหม่', rep.sets && `${N(rep.sets)} ชุด`)}
-          ${row('ใช้ฟืนหน้าหนาว', rep.fire && `${N(rep.fire)} ท่อน`)}
-          ${row('ฝนแล้งทำให้ข้าวเสีย', rep.drought && `${N(rep.drought)} สือ`, true)}
-          ${row('คลองช่วยข้าวไว้ได้', rep.saved && `${N(rep.saved)} สือ`)}
-          ${row('อดตาย', rep.starved && `${N(rep.starved)} คน`, true)}
-          ${row('หนีเพราะอด/ใจพัง', rep.fled && `${N(rep.fled)} คน`, true)}
-          ${row('หนีภาษีหนัก', rep.taxFled && `${N(rep.taxFled)} คน`, true)}
-          ${row('หนาวตาย', rep.cold && `${N(rep.cold)} คน`, true)}
-          ${row('ทหารวางหอกเพราะขาดข้าว', rep.quit && `${N(rep.quit)} คน`, true)}
-          ${row('ทหารกลับทำนาเพราะขาดเบี้ยหวัด', rep.unpaid && `${N(rep.unpaid)} คน`, true)}
-          ${row('คนขุดแม่น้ำกลับมา', rep.back && `${N(rep.back)} คน`)}
-          ${row('สร้างเสร็จ', rep.built?.length && rep.built.map(k => E.BUILDINGS[k]?.th || k).join(', '))}
-          ${row('หมู่บ้านเข้าร่วม', rep.joinedVillages?.length && rep.joinedVillages.map(id => E.villageName(id)).join(', '))}
-          ${row('หมู่บ้านลุกฮือหลุดมือ', rep.revolts?.length && rep.revolts.map(r => E.villageName(r.id)).join(', '), true)}
-          ${battlesRows}
-          ${row('ประชากรทั้งหมด', `${N(E.people(S))} คน`)}
-          ${row('ข้าวชาวบ้านคงเหลือ', `${N(S.home.house)} สือ`)}
-          ${row('ข้าวยุ้งหลวงคงเหลือ', `${N(S.home.store)} สือ`)}
-        </ul>
-        ${
-          rep.asked
-            ? `<div style="display:flex;align-items:center;gap:10px;margin:8px 0">
-                 ${globalThis.UI.stamp(rep.asked > 0 ? 'approve' : 'reject', 72)}
-                 <b>${rep.asked > 0 ? 'ฎีกาผ่าน ท่านได้รับแต่งตั้งเป็นนายตำบล (+1 คำสั่งหน้าหนาว)' : 'ฎีกาไม่ผ่าน เงื่อนไขยังไม่ครบ'}</b>
-               </div>`
-            : ''
-        }
-        ${
-          rep.reachedFort
-            ? `<div style="display:flex;align-items:center;gap:10px;margin:8px 0">
-                 ${globalThis.UI.stamp('victory', 72)}
-                 <b>สถาปนาขั้นป้อมสำเร็จ!</b>
-               </div>`
-            : ''
-        }
-        ${
-          rumorsHtml || officerHtml || newsHtml
-            ? `<h3>ข่าวจากภายนอก</h3>${rumorsHtml}${officerHtml}${newsHtml}`
-            : ''
-        }
-        <button type="button" class="g-btn full-btn" id="btn-next-season" style="margin-top:10px">
-          ${S.stats.over ? 'ดูบทสรุป' : willHit1353 ? 'เปิดม้วนพงศาวดารสิ้นปี 1353' : `ขึ้นฤดู${E.SEASONS[(S.q + 1) % 4]}`}
-        </button>
+      <div class="overlay-inner overlay-flex">
+        <div class="overlay-body">
+          <p class="badge gold">ม้วนสรุปสิ้นฤดู</p>
+          <h2>สิ้นฤดู${E.SEASONS[rep.q]} ค.ศ. ${rep.y}</h2>
+          <ul class="kv">
+            ${row('เกี่ยวข้าวได้', rep.harvest && `${N(rep.harvest)} สือ`)}
+            ${row('ภาษีเข้ายุ้งหลวง', rep.tax && `${N(rep.tax)} สือ`)}
+            ${row('ล้นยุ้ง เสียไป', rep.spoil && `${N(rep.spoil)} สือ`, true)}
+            ${row('ส่งส่วยหยวน', rep.sent && `${N(rep.sent)} สือ`)}
+            ${row('ส่งข้าวผ้าแดง', rep.sentRebel && `${N(rep.sentRebel)} สือ`)}
+            ${row('ได้ไม้จากป่า', rep.wood && `${N(rep.wood)} ท่อน`)}
+            ${row('ได้เงินงานช่าง', rep.silver && `${N(rep.silver)} ตำลึง`)}
+            ${row('รายได้หมู่บ้านการค้า', rep.villageSilver && `${N(rep.villageSilver)} ตำลึง`)}
+            ${row('ทำอาวุธใหม่', rep.sets && `${N(rep.sets)} ชุด`)}
+            ${row('ใช้ฟืนหน้าหนาว', rep.fire && `${N(rep.fire)} ท่อน`)}
+            ${row('ฝนแล้งทำให้ข้าวเสีย', rep.drought && `${N(rep.drought)} สือ`, true)}
+            ${row('คลองช่วยข้าวไว้ได้', rep.saved && `${N(rep.saved)} สือ`)}
+            ${row('อดตาย', rep.starved && `${N(rep.starved)} คน`, true)}
+            ${row('หนีเพราะอด/ใจพัง', rep.fled && `${N(rep.fled)} คน`, true)}
+            ${row('หนีภาษีหนัก', rep.taxFled && `${N(rep.taxFled)} คน`, true)}
+            ${row('หนาวตาย', rep.cold && `${N(rep.cold)} คน`, true)}
+            ${row('ทหารวางหอกเพราะขาดข้าว', rep.quit && `${N(rep.quit)} คน`, true)}
+            ${row('ทหารกลับทำนาเพราะขาดเบี้ยหวัด', rep.unpaid && `${N(rep.unpaid)} คน`, true)}
+            ${row('คนขุดแม่น้ำกลับมา', rep.back && `${N(rep.back)} คน`)}
+            ${row('สร้างเสร็จ', rep.built?.length && rep.built.map(k => E.BUILDINGS[k]?.th || k).join(', '))}
+            ${row('หมู่บ้านเข้าร่วม', rep.joinedVillages?.length && rep.joinedVillages.map(id => E.villageName(id)).join(', '))}
+            ${row('หมู่บ้านลุกฮือหลุดมือ', rep.revolts?.length && rep.revolts.map(r => E.villageName(r.id)).join(', '), true)}
+            ${battlesRows}
+            ${row('ประชากรทั้งหมด', `${N(E.people(S))} คน`)}
+            ${row('ข้าวชาวบ้านคงเหลือ', `${N(S.home.house)} สือ`)}
+            ${row('ข้าวยุ้งหลวงคงเหลือ', `${N(S.home.store)} สือ`)}
+          </ul>
+          ${
+            rep.asked
+              ? `<div style="display:flex;align-items:center;gap:10px;margin:8px 0">
+                   ${globalThis.UI.stamp(rep.asked > 0 ? 'approve' : 'reject', 64)}
+                   <b>${rep.asked > 0 ? 'ฎีกาผ่าน ท่านได้รับแต่งตั้งเป็นนายตำบล (+1 คำสั่งหน้าหนาว)' : 'ฎีกาไม่ผ่าน เงื่อนไขยังไม่ครบ'}</b>
+                 </div>`
+              : ''
+          }
+          ${
+            rep.reachedFort
+              ? `<div style="display:flex;align-items:center;gap:10px;margin:8px 0">
+                   ${globalThis.UI.stamp('victory', 64)}
+                   <b>สถาปนาขั้นป้อมสำเร็จ!</b>
+                 </div>`
+              : ''
+          }
+          ${claimedHtml ? `<h3>รางวัลภารกิจ</h3>${claimedHtml}` : ''}
+          ${dispatchesHtml ? `<h3>ข่าวแผ่นดินจากทางหลวง</h3>${dispatchesHtml}` : ''}
+          ${rumorsHtml || officerHtml || newsHtml ? `<h3>ข่าวจากภายนอก</h3>${rumorsHtml}${officerHtml}${newsHtml}` : ''}
+        </div>
+        <div class="overlay-foot">
+          <button type="button" class="g-btn gold full-btn" id="btn-next-season">
+            ${S.stats.over ? 'ดูบทสรุปเดโม่' : willHit1353 ? 'เปิดม้วนสรุปเดโม่ ค.ศ. 1353' : `ขึ้นฤดู${E.SEASONS[(S.q + 1) % 4]}`}
+          </button>
+        </div>
       </div>
     </div>
   `;
@@ -318,10 +381,47 @@ function diagnoseFailureCauses(S) {
   return causes;
 }
 
+function buildFeedbackSummary(S, bundle) {
+  const titleNames = E.titles(S)
+    .map(k => formatEntry(bundle, 'title', k, {}, { year: S.year })?.name || k)
+    .join(', ');
+  const tierLabel = S.tier >= 3 ? 'เขตอำเภอ' : S.tier >= 2 ? `ขั้นป้อม (ฤดูที่ ${S.home.fortReachedAt})` : 'ขั้นหมู่บ้าน';
+  const stanceTh = E.getStanceMeta(S.player?.stance).th;
+  const closeResult = S.stats.over === 'collapsed'
+    ? 'ล่มสลายกลางทาง'
+    : S.tier < 2
+      ? 'ยังไม่ถึงขั้นป้อม'
+      : S.stats.closeWin
+        ? 'ชนะศึกตัดสิน 1353'
+        : `พ่ายศึก 1353 (เมืองขึ้นฝ่าย${E.FACTION_NAMES[S.diplomacy.lord] || S.diplomacy.lord})`;
+  return [
+    `แผ่นดินไร้นาย (เดโม่ ค.ศ. 1351–1353) · ${rankTitle(S.player?.rank)} ${S.player?.name} แห่ง${S.home?.name}`,
+    `ฐานะ: ${tierLabel} · จุดยืน: ${stanceTh} · ผลศึก 1353: ${closeResult}`,
+    `ประชากร ${N(E.people(S))} คน · ทหาร ${N(S.home.men)} คน · หมู่บ้านใต้ธง ${S.local.villages.filter(v => v.in).length}/5`,
+    `ฉายา: ${titleNames}`,
+  ].join('\n');
+}
+
+function summarizeStoryFlags(S) {
+  const f = S.local?.storyFlags || {};
+  const lines = [];
+  if (f.corvee1351 === 'full') lines.push('ปี 1351: ส่งแรงงานขุดแม่น้ำหวงเหอครบตามหมายหลวง');
+  else if (f.corvee1351 === 'bribe_half') lines.push('ปี 1351: ยัดสินบนลดยอดแรงงานขุดแม่น้ำลงครึ่งหนึ่ง');
+  else if (f.corvee1351 === 'refuse') lines.push('ปี 1351: ปฏิเสธหมายเกณฑ์ขุดแม่น้ำเพื่อรักษาคนเฝ้าหมู่บ้าน');
+  if (f.rebelContact === 'friendly') lines.push('ปี 1352: ผูกไมตรีเบื้องต้นกับผู้แทนผ้าแดงจากเหาโจว');
+  else if (f.rebelContact === 'warn-off') lines.push('ปี 1352: ขีดเส้นเขตแดนไม่ให้กองผ้าแดงล่วงล้ำ');
+  if (f.rebelShelter === 'shelter') lines.push('หนาว 1352: ให้ที่หลบซ่อนแก่กลุ่มผ้าแดงที่หนีทัพหลวง');
+  else if (f.rebelShelter === 'hand-over') lines.push('หนาว 1352: จับกลุ่มผ้าแดงส่งที่ว่าการหยวน');
+  if (f.climaxChoice === 'side-yuan') lines.push('ปลายปี 1353: ตัดสินใจหนุนราชสำนักหยวน');
+  else if (f.climaxChoice === 'pact-rebel') lines.push('ปลายปี 1353: จับมือฝ่ายโพกผ้าแดงต้านทัพหลวง');
+  else if (f.climaxChoice === 'stall-both') lines.push('ปลายปี 1353: ส่งบรรณาการถ่วงเวลาทั้งสองฝ่าย');
+  else if (f.climaxChoice === 'stand-alone') lines.push('ปลายปี 1353: ชักธงอิสระตั้งรับด้วยกำลังตนเอง');
+  return lines;
+}
+
 function renderEndingModal(app) {
   const S = app.S;
   const collapsed = S.stats.over === 'collapsed';
-  const isMilestone = !collapsed && S.done === E.FORT.act1Seasons && !S.sandbox?.continued;
   const vassal = !collapsed && S.tier >= 2 && (S.stats.closeWin === false || Boolean(S.diplomacy.lord));
   const wonIndependent = !collapsed && !vassal && S.tier >= 2;
 
@@ -351,50 +451,54 @@ function renderEndingModal(app) {
     .join('');
 
   const causes = diagnoseFailureCauses(S);
+  const flagLines = summarizeStoryFlags(S);
   const villagesIn = S.local.villages.filter(v => v.in).length;
   const tierLabel = S.tier >= 3 ? 'เขตอำเภอ (ขั้น 3)' : S.tier >= 2 ? `ขั้นป้อม (ฤดูที่ ${S.home.fortReachedAt})` : 'ขั้นหมู่บ้าน';
+  const stanceMeta = E.getStanceMeta(S.player.stance);
 
   return `
-    <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="ม้วนพงศาวดาร" id="modal-ending">
-      <div class="overlay-inner">
+    <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="สรุปพงศาวดารเดโม่" id="modal-ending">
+      <div class="overlay-inner overlay-flex">
         <div class="overlay-pic">${picSvg}</div>
-        <div class="end-who">
-          <div class="end-face">${playerPortrait(S, collapsed ? 'sad' : wonIndependent ? 'happy' : 'neutral')}</div>
-          <div>
-            <h2>${heading}</h2>
-            <p class="intro-tag">${rankTitle(S.player.rank)} <span data-player-name></span> (อายุ ${S.player.age || 24} ปี) · <span data-home-name></span></p>
+        <div class="overlay-body">
+          <div class="end-who">
+            <div class="end-face">${playerPortrait(S, collapsed ? 'sad' : wonIndependent ? 'happy' : 'neutral')}</div>
+            <div>
+              <h2>${heading}</h2>
+              <p class="intro-tag">${rankTitle(S.player.rank)} <span data-player-name></span> (อายุ ${S.player.age || 24} ปี) · <span data-home-name></span></p>
+            </div>
           </div>
+          ${titleCards}
+          <ul class="kv">
+            <li>ฐานะดินแดน <b>${tierLabel}</b></li>
+            <li>จุดยืน / สถานะ <b>${stanceMeta.th}${S.diplomacy.lord ? ` (เมืองขึ้นฝ่าย${E.FACTION_NAMES[S.diplomacy.lord]})` : ''}</b></li>
+            <li>ประชากร / ทหาร <b>${N(E.people(S))} คน / ${N(S.home.men)} คน</b></li>
+            <li>หมู่บ้านใต้ธง <b>${villagesIn} จาก 5 แห่ง</b></li>
+            <li>ล้มตาย / หนีตลอดทาง <b>${N(S.stats.dead)} / ${N(S.stats.fled)} คน</b></li>
+            <li>ชนะศึก / แพ้ศึก <b>${S.stats.wonN} / ${S.stats.lostN} ครั้ง</b></li>
+          </ul>
+          ${
+            flagLines.length > 0
+              ? `<h3>เส้นทางที่ท่านเลือกตลอด 3 ปี</h3><ul class="off-ledger">${flagLines.map(l => `<li>${l}</li>`).join('')}</ul>`
+              : ''
+          }
+          ${
+            causes.length > 0 && !wonIndependent
+              ? `<h3>จุดที่ต้องระวัง</h3><ul class="wl">${causes.map(c => `<li>${c}</li>`).join('')}</ul>`
+              : ''
+          }
+          <div class="frontier-box finale-wait-box">
+            <h3>จบบทปฐมบทฉบับเดโม่ (ค.ศ. 1351–1353)</h3>
+            <p>บทต่อไปสู่เส้นทางเจ้าเมือง ขุนศึกชิงแผ่นดิน และราชบัลลังก์ (ค.ศ. 1354+) กำลังพัฒนา — รออัปเดตเร็วๆ นี้!</p>
+            <p>ขอบคุณที่ร่วมทดลองเล่น สามารถกดปุ่มด้านล่างเพื่อคัดลอกสรุปผลรอบนี้ส่งฟีดแบ็กให้ผู้พัฒนาได้ทันที</p>
+          </div>
+          <h3>พงศาวดาร</h3>
+          ${renderChronicleHtml(S, app.bundle)}
         </div>
-        ${titleCards}
-        <ul class="kv">
-          <li>ฐานะดินแดน <b>${tierLabel}</b></li>
-          <li>สถานะการเมือง <b>${S.diplomacy.lord ? `เมืองขึ้นฝ่าย${E.FACTION_NAMES[S.diplomacy.lord]}` : 'อิสระ'}</b></li>
-          <li>ประชากร / ทหาร <b>${N(E.people(S))} คน / ${N(S.home.men)} คน</b></li>
-          <li>หมู่บ้านใต้ธง <b>${villagesIn} จาก 5 แห่ง</b></li>
-          <li>ล้มตาย / หนีตลอดทาง <b>${N(S.stats.dead)} / ${N(S.stats.fled)} คน</b></li>
-          <li>ชนะศึก / แพ้ศึก <b>${S.stats.wonN} / ${S.stats.lostN} ครั้ง</b></li>
-        </ul>
-        ${
-          causes.length > 0 && !wonIndependent
-            ? `<h3>จุดที่ต้องระวัง</h3><ul class="wl">${causes.map(c => `<li>${c}</li>`).join('')}</ul>`
-            : ''
-        }
-        ${
-          isMilestone
-            ? `<div class="frontier-box">
-                 <b>เข้าสู่ปี ค.ศ. 1354 — เส้นทาง Sandbox เปิดต่อเนื่อง</b>
-                 <p>สามารถเดินหน้าต่อไปในปี 1354+ เพื่อขยายกำลังสู่ขั้นนายอำเภอ (ขั้น 3) รับนายทัพคนที่สอง เผชิญลางแปรพักตร์ และติดตามเหตุการณ์แผ่นดินยุคขุนศึกได้ทันที (ระบบเจ้าเมืองและการทูตหลายเมืองขั้น 4–8 จะทยอยต่อยอดในอัปเดตถัดไป)</p>
-               </div>`
-            : ''
-        }
-        <h3>พงศาวดาร</h3>
-        ${renderChronicleHtml(S, app.bundle)}
-        ${
-          isMilestone
-            ? `<button type="button" class="g-btn gold full-btn" id="btn-continue-sandbox" style="margin-top:12px">เดินหน้าสู่ปี ค.ศ. 1354 (เล่นต่อแบบ Sandbox)</button>
-               <button type="button" class="g-btn paper full-btn" id="btn-play-again" style="margin-top:8px">จารึกพงศาวดารและกลับหน้าแรก</button>`
-            : `<button type="button" class="g-btn gold full-btn" id="btn-play-again" style="margin-top:12px">กลับหน้าแรก</button>`
-        }
+        <div class="overlay-foot overlay-foot-stack">
+          <button type="button" class="g-btn paper full-btn" id="btn-copy-feedback">คัดลอกสรุปผลส่งฟีดแบ็ก</button>
+          <button type="button" class="g-btn gold full-btn" id="btn-play-again">เริ่มรอบใหม่ / กลับหน้าแรก</button>
+        </div>
       </div>
     </div>
   `;
@@ -404,11 +508,13 @@ export function attachModals(app) {
   app.hooks.renderOverlay = a => {
     const S = a.S;
     if (!S) return '';
-    // 6-Level Overlay Priority Stack (Architect Plan §3.2)
+    // 7-Level Overlay Priority Stack (Demo Ship Blueprint v3 §1C)
     if (S.events.activeModal) return renderEventModal(a);
-    const showMilestone = S.done === E.FORT.act1Seasons && !S.sandbox?.continued;
+    const showMilestone = S.done >= E.FORT.act1Seasons && !S.sandbox?.continued;
     if (S.stats.over || showMilestone || S.year >= 1375) return renderEndingModal(a);
     if (S.local?.lastChoiceOutcome) return renderChoiceOutcomeModal(a, S.local.lastChoiceOutcome);
+    const pendingInc = E.getPendingIncident(S);
+    if (pendingInc) return renderIncidentModal(a, pendingInc);
     if (S.turnPhase === 'two-envoys' && S.crisis?.on === 'two-envoys') return renderTwoEnvoysModal(a);
     if (S.turnPhase === 'report') return renderSeasonReportModal(a);
     if (S.turnPhase === 'play') {
@@ -438,71 +544,11 @@ export function attachModals(app) {
       }
     }
     if (S.turnPhase === 'two-envoys') {
-      a.draft.envoys = { yuanRice: 0, yuanMen: 0, rebelRice: 0, rebelMen: 0 };
       a.playSfx('horn');
     } else if (S.turnPhase === 'report') {
       a.playSfx('gong');
     }
     a.render();
-  };
-
-  const prevLive = app.hooks.updateLive;
-  app.hooks.updateLive = a => {
-    prevLive?.(a);
-    const S = a.S;
-    if (!S) return;
-
-    const envPrev = a.root.querySelector('[data-live="envoys-preview"]');
-    if (envPrev && S.crisis?.on === 'two-envoys') {
-      const of = a.draft.envoys;
-      const setTxt = (k, t) => {
-        const el = a.root.querySelector(`[data-live="${k}"]`);
-        if (el) el.textContent = t;
-      };
-      setTxt('env-yr', `${N(of.yuanRice)} สือ`);
-      setTxt('env-ym', `${N(of.yuanMen)} คน`);
-      setTxt('env-rr', `${N(of.rebelRice)} สือ`);
-      setTxt('env-rm', `${N(of.rebelMen)} คน`);
-      envPrev.innerHTML = renderEnvoysPreviewHtml(S, of);
-    }
-  };
-
-  const prevInput = app.hooks.onInput;
-  app.hooks.onInput = (a, e) => {
-    const id = e.target.id;
-    const S = a.S;
-    if (id.startsWith('sl-env-')) {
-      const v = Number(e.target.value);
-      const of = a.draft.envoys;
-      const askRice = S.crisis?.rice || 0;
-      const askMen = S.crisis?.men || 0;
-      if (id === 'sl-env-yr') {
-        of.yuanRice = Math.min(v, askRice, Math.floor(S.home.store));
-        of.rebelRice = Math.min(of.rebelRice, Math.max(0, Math.floor(S.home.store) - of.yuanRice));
-      } else if (id === 'sl-env-rr') {
-        of.rebelRice = Math.min(v, askRice, Math.floor(S.home.store));
-        of.yuanRice = Math.min(of.yuanRice, Math.max(0, Math.floor(S.home.store) - of.rebelRice));
-      } else if (id === 'sl-env-ym') {
-        of.yuanMen = Math.min(v, askMen, S.home.men);
-        of.rebelMen = Math.min(of.rebelMen, Math.max(0, S.home.men - of.yuanMen));
-      } else if (id === 'sl-env-rm') {
-        of.rebelMen = Math.min(v, askMen, S.home.men);
-        of.yuanMen = Math.min(of.yuanMen, Math.max(0, S.home.men - of.rebelMen));
-      }
-      const syncMax = (elId, maxVal, curVal) => {
-        const el = document.getElementById(elId);
-        if (!el) return;
-        el.max = String(Math.max(0, Math.floor(maxVal)));
-        el.value = String(Math.min(curVal, Math.max(0, Math.floor(maxVal))));
-      };
-      syncMax('sl-env-yr', Math.min(askRice, Math.floor(S.home.store) - of.rebelRice), of.yuanRice);
-      syncMax('sl-env-rr', Math.min(askRice, Math.floor(S.home.store) - of.yuanRice), of.rebelRice);
-      syncMax('sl-env-ym', Math.min(askMen, S.home.men - of.rebelMen), of.yuanMen);
-      syncMax('sl-env-rm', Math.min(askMen, S.home.men - of.yuanMen), of.rebelMen);
-      a.updateLive();
-      return true;
-    }
-    return prevInput?.(a, e) || false;
   };
 
   const prevClick = app.hooks.onClick;
@@ -519,6 +565,13 @@ export function attachModals(app) {
     if (btn.id === 'btn-event-ack') {
       a.draft.eventStep = 0;
       E.acknowledgeEventModal(S);
+      a.playSfx('page');
+      a.save();
+      a.render();
+      return true;
+    }
+    if (btn.id === 'btn-incident-ack') {
+      E.acknowledgeIncident(S, btn.dataset.incidentAck || null);
       a.playSfx('page');
       a.save();
       a.render();
@@ -553,9 +606,10 @@ export function attachModals(app) {
       a.render();
       return true;
     }
-    if (btn.id === 'btn-envoys-submit') {
+    if (btn.dataset.envoysChoice) {
+      const optionId = btn.dataset.envoysChoice;
       a.playSfx('horn');
-      E.submitTwoEnvoys(S, a.draft.envoys, { warEngine: globalThis.War?.Engine });
+      E.submitTwoEnvoys(S, { optionId }, { warEngine: globalThis.War?.Engine });
       if (!a.hooks.renderWar && S.activeBattle) {
         let eng = S.activeBattle.engine;
         while (!eng.over) eng = globalThis.War.Engine.round(eng, ['hold', 'hold', 'hold'], null);
@@ -565,6 +619,7 @@ export function attachModals(app) {
           eventsData: a.bundle.events,
         });
       }
+      a.save();
       a.render();
       return true;
     }
@@ -584,19 +639,42 @@ export function attachModals(app) {
       a.render();
       return true;
     }
-    if (btn.id === 'btn-continue-sandbox') {
-      a.playSfx('rank');
-      E.continueIntoSandbox(S, { eventsData: a.bundle.events });
-      a.tab = 'eco';
-      a.mobilePanelOpen = false;
-      a.render();
-      a.toast('เข้าสู่ปี ค.ศ. 1354 · เดินหน้าต่อแบบ Sandbox');
+    if (btn.id === 'btn-copy-feedback') {
+      const summary = buildFeedbackSummary(S, a.bundle);
+      const copyDone = () => {
+        a.playSfx('stamp');
+        a.toast('คัดลอกสรุปผลแล้ว นำไปวางส่งฟีดแบ็กได้เลย');
+      };
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard
+          .writeText(summary)
+          .then(copyDone)
+          .catch(() => {
+            a.toast('สรุปผลพร้อมแล้ว (เบราว์เซอร์จำกัดการเข้าถึงคลิปบอร์ด)');
+          });
+      } else {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = summary;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+          copyDone();
+        } catch {
+          a.toast('สรุปผลพร้อมแล้ว');
+        }
+      }
       return true;
     }
     if (btn.id === 'btn-play-again') {
       a.playSfx('page');
       a.setSessionActive(false);
       a.S = null;
+      a.tab = 'eco';
+      a.mobilePanelOpen = false;
       a.screen = 'title';
       a.render();
       return true;

@@ -31,7 +31,7 @@ export function createApp(rootEl, bundle) {
     root: rootEl,
     bundle,
     S: null,
-    screen: 'title', // 'title' | 'intro' | 'game'
+    screen: 'title', // 'title' | 'creator' | 'intro' | 'game'
     tab: 'eco',
     subtab: {
       eco: 'jobs', // 'jobs' | 'rice' | 'market'
@@ -283,11 +283,6 @@ export function createApp(rootEl, bundle) {
           : `<p class="save-warn">ไฟล์เซฟเดิมเสียหาย สามารถเริ่มเส้นทางใหม่ได้ทันที</p>`;
     }
 
-    const originMeta = E.getOriginMeta(app.draft.origin);
-    const ethMeta = E.getEthnicityMeta(app.draft.ethnicity);
-    const faceId = `${app.draft.ethnicity || 'hans'}-${app.draft.gender || 'm'}`;
-    app.draft.face = faceId;
-    const previewSvg = previewPlayerPortrait({ face: faceId, look: 'r1', stage: 0 });
     const settingsHtml = app.hooks.renderSettings ? app.hooks.renderSettings(app) : '';
 
     let continueLabel = '';
@@ -298,7 +293,7 @@ export function createApp(rootEl, bundle) {
     }
 
     rootEl.innerHTML = `
-      <div class="title-screen">
+      <div class="title-screen title-cover" id="screen-title">
         <div class="title-bg">${sliceSvg(globalThis.UI.screen('title'), 'xMidYMax slice')}</div>
         <div class="title-top">
           <button type="button" class="icon-btn" id="btn-mute" aria-label="${muted ? 'เปิดเสียง' : 'ปิดเสียง'}" aria-pressed="${muted}">
@@ -308,77 +303,160 @@ export function createApp(rootEl, bundle) {
             ${icon('settings', 22)}
           </button>
         </div>
-        <div class="title-hero">
+        <div class="title-hero title-cover-hero">
           <div class="flag-row">
             <span data-flag="us" data-flag-size="32"></span>
             <div class="title-logo">${globalThis.UI.logo(64)}</div>
             <span data-flag="yuan" data-flag-size="32"></span>
           </div>
-          <p class="title-sub">ค.ศ. 1351 · ลุ่มน้ำหวย ปลายราชวงศ์หยวน</p>
+          <p class="title-sub">ค.ศ. 1351–1353 · ลุ่มน้ำหวย ปลายราชวงศ์หยวน (ฉบับเดโม่)</p>
         </div>
-        <div class="title-card">
+        <div class="title-cover-foot">
           ${warnHtml}
-          ${
-            hasValidSave
-              ? `<button type="button" class="g-btn gold full-btn" id="btn-continue">${continueLabel}</button>`
-              : ''
-          }
-          <div class="creator-head">
-            <div class="creator-portrait" id="creator-portrait" aria-hidden="true">${previewSvg}</div>
-            <div class="creator-inputs">
-              <label for="inp-player-name">ชื่อตัวละคร
-                <input type="text" id="inp-player-name" class="title-input" maxlength="20" autocomplete="off">
-              </label>
-              <label for="inp-home-name">ชื่อหมู่บ้านตั้งต้น
-                <input type="text" id="inp-home-name" class="title-input" maxlength="24" autocomplete="off">
-              </label>
-            </div>
-          </div>
-
-          <div class="creator-sec">
-            <b>เชื้อสาย</b>
-            <div class="eth-grid" role="group" aria-label="เลือกเชื้อสาย">
-              ${ETHNICITY_OPTIONS.map(
-                e =>
-                  `<button type="button" class="preset-btn" data-ethnicity="${e.id}" aria-pressed="${app.draft.ethnicity === e.id}">${e.th}</button>`,
-              ).join('')}
-            </div>
-            <p class="creator-eth-note" id="creator-eth-note">${ethMeta.desc}</p>
-          </div>
-
-          <div class="creator-sec">
-            <b>เพศ</b>
-            <div class="gender-grid" role="group" aria-label="เลือกเพศ">
-              ${GENDER_OPTIONS.map(
-                g =>
-                  `<button type="button" class="preset-btn" data-gender="${g.id}" aria-pressed="${app.draft.gender === g.id}">${g.th}</button>`,
-              ).join('')}
-            </div>
-          </div>
-
-          <div class="creator-sec">
-            <b>พื้นเพตัวละคร</b>
-            <div class="origin-grid">
-              ${SELECTABLE_ORIGINS.map(id => {
-                const o = E.PLAYER_ORIGINS[id];
-                return `<button type="button" class="origin-btn" data-origin="${id}" aria-pressed="${app.draft.origin === id}">${o.th}</button>`;
-              }).join('')}
-            </div>
-            <p class="origin-perk" id="creator-origin-perk"><b>${originMeta.th}:</b> ${originMeta.perk}</p>
-          </div>
-
-          <div class="creator-sec">
-            <b>ความยาก</b>
-            <div class="seg seg-2" style="margin-top:4px">
-              <button type="button" data-diff="normal" aria-pressed="${app.draft.difficulty === 'normal'}">ปกติ</button>
-              <button type="button" data-diff="easy" aria-pressed="${app.draft.difficulty === 'easy'}">ง่าย (ศัตรูลดกำลัง)</button>
-            </div>
-          </div>
-
           <div class="title-actions">
-            <button type="button" class="g-btn${newGameConfirmPending ? ' danger' : ''}" id="btn-new">${newGameConfirmPending ? 'กดอีกครั้งเพื่อเริ่มเส้นทางใหม่ (ทับเซฟเดิม)' : 'รับตำแหน่งนายด่าน · ค.ศ. 1351'}</button>
+            ${
+              hasValidSave
+                ? `<button type="button" class="g-btn gold full-btn" id="btn-continue">${continueLabel}</button>`
+                : ''
+            }
+            <button type="button" class="g-btn ${hasValidSave ? 'paper' : 'gold'} full-btn" id="btn-open-creator">เริ่มเส้นทางใหม่</button>
           </div>
         </div>
+        <div id="settings-host">${settingsHtml}</div>
+      </div>
+    `;
+    startFlagLoop(rootEl);
+    syncSeasonMusic(null);
+  }
+
+  function patchCreatorUi() {
+    const faceId = `${app.draft.ethnicity || 'hans'}-${app.draft.gender || 'm'}`;
+    app.draft.face = faceId;
+    const ethMeta = E.getEthnicityMeta(app.draft.ethnicity);
+    const originMeta = E.getOriginMeta(app.draft.origin);
+
+    const portraitEl = rootEl.querySelector('#creator-portrait');
+    if (portraitEl) {
+      portraitEl.innerHTML = previewPlayerPortrait({ face: faceId, look: 'r1', stage: 0 });
+    }
+    const ethNote = rootEl.querySelector('#creator-eth-note');
+    if (ethNote) {
+      ethNote.textContent = ethMeta.desc;
+    }
+    const originPerk = rootEl.querySelector('#creator-origin-perk');
+    if (originPerk) {
+      originPerk.innerHTML = `<b>${originMeta.th}:</b> ${originMeta.perk}`;
+    }
+    rootEl.querySelectorAll('[data-ethnicity]').forEach(el => {
+      el.setAttribute('aria-pressed', String(el.dataset.ethnicity === app.draft.ethnicity));
+    });
+    rootEl.querySelectorAll('[data-gender]').forEach(el => {
+      el.setAttribute('aria-pressed', String(el.dataset.gender === app.draft.gender));
+    });
+    rootEl.querySelectorAll('[data-origin]').forEach(el => {
+      el.setAttribute('aria-pressed', String(el.dataset.origin === app.draft.origin));
+    });
+    rootEl.querySelectorAll('[data-diff]').forEach(el => {
+      el.setAttribute('aria-pressed', String(el.dataset.diff === app.draft.difficulty));
+    });
+    const newBtn = rootEl.querySelector('#btn-new');
+    if (newBtn) {
+      newBtn.classList.toggle('danger', newGameConfirmPending);
+      newBtn.classList.toggle('gold', !newGameConfirmPending);
+      newBtn.textContent = newGameConfirmPending
+        ? 'กดอีกครั้งเพื่อเริ่มใหม่ (ทับเซฟเดิม)'
+        : 'รับตำแหน่งนายด่าน · ค.ศ. 1351';
+    }
+  }
+
+  function renderCreator() {
+    stopFlagLoop();
+    app.hooks.unmountWar?.();
+    const muted = Boolean(globalThis.Sound?.vol?.mute);
+    const originMeta = E.getOriginMeta(app.draft.origin);
+    const ethMeta = E.getEthnicityMeta(app.draft.ethnicity);
+    const faceId = `${app.draft.ethnicity || 'hans'}-${app.draft.gender || 'm'}`;
+    app.draft.face = faceId;
+    const previewSvg = previewPlayerPortrait({ face: faceId, look: 'r1', stage: 0 });
+    const settingsHtml = app.hooks.renderSettings ? app.hooks.renderSettings(app) : '';
+
+    rootEl.innerHTML = `
+      <div class="creator-screen" id="screen-creator">
+        <header class="creator-headbar">
+          <div>
+            <h2>สร้างตัวละคร · ค.ศ. 1351</h2>
+            <small>เลือกเชื้อสาย เพศ พื้นเพ และตั้งชื่อด่านเริ่มต้น</small>
+          </div>
+          <div class="who-right">
+            <button type="button" class="icon-btn" id="btn-mute" aria-label="${muted ? 'เปิดเสียง' : 'ปิดเสียง'}" aria-pressed="${muted}">
+              ${icon(muted ? 'mute' : 'sound', 22)}
+            </button>
+            <button type="button" class="icon-btn" id="btn-settings" aria-label="ตั้งค่าเกม">
+              ${icon('settings', 22)}
+            </button>
+          </div>
+        </header>
+
+        <div class="creator-scroll" id="creator-scroll">
+          <div class="creator-card-inner">
+            <div class="creator-head">
+              <div class="creator-portrait" id="creator-portrait" aria-hidden="true">${previewSvg}</div>
+              <div class="creator-inputs">
+                <label for="inp-player-name">ชื่อตัวละคร
+                  <input type="text" id="inp-player-name" class="title-input" maxlength="20" autocomplete="off">
+                </label>
+                <label for="inp-home-name">ชื่อหมู่บ้านตั้งต้น
+                  <input type="text" id="inp-home-name" class="title-input" maxlength="24" autocomplete="off">
+                </label>
+              </div>
+            </div>
+
+            <div class="creator-sec">
+              <b>เชื้อสาย</b>
+              <div class="eth-grid" role="group" aria-label="เลือกเชื้อสาย">
+                ${ETHNICITY_OPTIONS.map(
+                  e =>
+                    `<button type="button" class="preset-btn" data-ethnicity="${e.id}" aria-pressed="${app.draft.ethnicity === e.id}">${e.th}</button>`,
+                ).join('')}
+              </div>
+              <p class="creator-eth-note" id="creator-eth-note">${ethMeta.desc}</p>
+            </div>
+
+            <div class="creator-sec">
+              <b>เพศ</b>
+              <div class="gender-grid" role="group" aria-label="เลือกเพศ">
+                ${GENDER_OPTIONS.map(
+                  g =>
+                    `<button type="button" class="preset-btn" data-gender="${g.id}" aria-pressed="${app.draft.gender === g.id}">${g.th}</button>`,
+                ).join('')}
+              </div>
+            </div>
+
+            <div class="creator-sec">
+              <b>พื้นเพตัวละคร</b>
+              <div class="origin-grid">
+                ${SELECTABLE_ORIGINS.map(id => {
+                  const o = E.PLAYER_ORIGINS[id];
+                  return `<button type="button" class="origin-btn" data-origin="${id}" aria-pressed="${app.draft.origin === id}">${o.th}</button>`;
+                }).join('')}
+              </div>
+              <p class="origin-perk" id="creator-origin-perk"><b>${originMeta.th}:</b> ${originMeta.perk}</p>
+            </div>
+
+            <div class="creator-sec">
+              <b>ความยาก</b>
+              <div class="seg seg-2" style="margin-top:4px">
+                <button type="button" data-diff="normal" aria-pressed="${app.draft.difficulty === 'normal'}">ปกติ</button>
+                <button type="button" data-diff="easy" aria-pressed="${app.draft.difficulty === 'easy'}">ง่าย (ศัตรูลดกำลัง)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <footer class="creator-foot">
+          <button type="button" class="g-btn paper" id="btn-creator-back">ย้อนกลับ</button>
+          <button type="button" class="g-btn${newGameConfirmPending ? ' danger' : ' gold'}" id="btn-new">${newGameConfirmPending ? 'กดอีกครั้งเพื่อเริ่มใหม่ (ทับเซฟเดิม)' : 'รับตำแหน่งนายด่าน · ค.ศ. 1351'}</button>
+        </footer>
         <div id="settings-host">${settingsHtml}</div>
       </div>
     `;
@@ -386,7 +464,6 @@ export function createApp(rootEl, bundle) {
     if (pInput) pInput.value = app.draft.playerName;
     const hInput = rootEl.querySelector('#inp-home-name');
     if (hInput) hInput.value = app.draft.homeName;
-    startFlagLoop(rootEl);
     syncSeasonMusic(null);
   }
 
@@ -419,6 +496,7 @@ export function createApp(rootEl, bundle) {
     const S = app.S;
     if (!S) return renderTitle();
     const prevScroll = keepScroll ? rootEl.querySelector('.work-scroll')?.scrollTop || 0 : 0;
+    const prevOverlayScroll = keepScroll ? rootEl.querySelector('.overlay-body')?.scrollTop || 0 : 0;
     const focusId = keepScroll ? document.activeElement?.id : null;
 
     save();
@@ -476,6 +554,10 @@ export function createApp(rootEl, bundle) {
       const ws = rootEl.querySelector('.work-scroll');
       if (ws) ws.scrollTop = prevScroll;
     }
+    if (prevOverlayScroll) {
+      const ob = rootEl.querySelector('.overlay-body');
+      if (ob) ob.scrollTop = prevOverlayScroll;
+    }
     if (focusId) {
       document.getElementById(focusId)?.focus?.({ preventScroll: true });
     }
@@ -483,18 +565,23 @@ export function createApp(rootEl, bundle) {
 
   function render(keepScroll = false) {
     if (app.screen === 'title') renderTitle();
+    else if (app.screen === 'creator') renderCreator();
     else if (app.screen === 'intro') renderIntro();
     else renderGame(keepScroll);
   }
 
   function startNewGame(force = false) {
-    if (!force && app.screen === 'title') {
+    if (!force && (app.screen === 'title' || app.screen === 'creator')) {
       const existing = readSaved();
       if (existing && existing.ok && existing.state && !newGameConfirmPending) {
         newGameConfirmPending = true;
         playSfx('click');
-        render();
-        toast('มีเซฟเดิมอยู่ กดอีกครั้งเพื่อเริ่มใหม่ หรือกด "เล่นต่อ"');
+        if (app.screen === 'creator') {
+          patchCreatorUi();
+        } else {
+          render();
+        }
+        toast('มีเซฟเดิมอยู่ กดอีกครั้งเพื่อเริ่มใหม่ (ทับเซฟเดิม)');
         return;
       }
     }
@@ -560,7 +647,7 @@ export function createApp(rootEl, bundle) {
   }
 
   const flushSave = () => {
-    if (app.S && app.screen !== 'title') {
+    if (app.S && app.screen !== 'title' && app.screen !== 'creator') {
       save();
     }
   };
@@ -634,7 +721,31 @@ export function createApp(rootEl, bundle) {
       if (globalThis.Sound) {
         globalThis.Sound.set('mute', !globalThis.Sound.vol.mute);
       }
-      render(true);
+      if (app.screen === 'creator') {
+        const muted = Boolean(globalThis.Sound?.vol?.mute);
+        btn.setAttribute('aria-pressed', String(muted));
+        btn.setAttribute('aria-label', muted ? 'เปิดเสียง' : 'ปิดเสียง');
+        btn.innerHTML = icon(muted ? 'mute' : 'sound', 22);
+      } else {
+        render(true);
+      }
+      return;
+    }
+
+    if (btn?.id === 'btn-open-creator') {
+      newGameConfirmPending = false;
+      unlockAudio();
+      playSfx('page');
+      app.screen = 'creator';
+      render();
+      return;
+    }
+
+    if (btn?.id === 'btn-creator-back') {
+      newGameConfirmPending = false;
+      playSfx('click');
+      app.screen = 'title';
+      render();
       return;
     }
 
@@ -643,7 +754,8 @@ export function createApp(rootEl, bundle) {
       app.draft.ethnicity = btn.dataset.ethnicity;
       app.draft.face = `${app.draft.ethnicity}-${app.draft.gender}`;
       playSfx('click');
-      render();
+      if (app.screen === 'creator') patchCreatorUi();
+      else render();
       return;
     }
 
@@ -652,7 +764,8 @@ export function createApp(rootEl, bundle) {
       app.draft.gender = btn.dataset.gender;
       app.draft.face = `${app.draft.ethnicity}-${app.draft.gender}`;
       playSfx('click');
-      render();
+      if (app.screen === 'creator') patchCreatorUi();
+      else render();
       return;
     }
 
@@ -664,7 +777,8 @@ export function createApp(rootEl, bundle) {
         app.draft.gender = preset.gender;
         app.draft.face = preset.id;
         playSfx('click');
-        render();
+        if (app.screen === 'creator') patchCreatorUi();
+        else render();
       }
       return;
     }
@@ -673,7 +787,8 @@ export function createApp(rootEl, bundle) {
       newGameConfirmPending = false;
       app.draft.origin = btn.dataset.origin;
       playSfx('click');
-      render();
+      if (app.screen === 'creator') patchCreatorUi();
+      else render();
       return;
     }
 
@@ -681,7 +796,8 @@ export function createApp(rootEl, bundle) {
       newGameConfirmPending = false;
       app.draft.difficulty = btn.dataset.diff;
       playSfx('click');
-      render();
+      if (app.screen === 'creator') patchCreatorUi();
+      else render();
       return;
     }
 
@@ -705,6 +821,12 @@ export function createApp(rootEl, bundle) {
     }
 
     if (!app.S) return;
+
+    if (btn?.id === 'btn-mission-chip') {
+      playSfx('page');
+      openTab('pol', 'missions');
+      return;
+    }
 
     if (btn?.dataset.choiceOpen) {
       if (E.openDeferredChoice(app.S, btn.dataset.choiceOpen)) {

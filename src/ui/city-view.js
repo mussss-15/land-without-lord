@@ -1,6 +1,6 @@
 // ภาพเมืองขั้น 1-2 (Scenes.city), หมุดเรื่องค้างไม่เกิน 5 หมุดไม่ซ้อนกัน, และเพลงตามฤดู
 
-import { FORT, matters, SEASON_KEYS } from '../engine/index.js';
+import { FORT, getPrimaryMissionSummary, matters, SEASON_KEYS } from '../engine/index.js';
 import { formatEntry } from '../content/loader.js';
 import { icon, sliceSvg } from './assets.js';
 import { AMBIENCE_CONFIG, computeAmbienceMix } from './audio.js';
@@ -134,12 +134,20 @@ export function renderCityView(S, bundle) {
     S.year >= 1352
       ? `${tierName} · หมู่บ้าน ${joinedCount}/5${openCount ? ` · โล่ง ${openCount}` : ''}`
       : tierName;
+  const mission = getPrimaryMissionSummary(S);
+  const missionChipHtml = mission
+    ? `<button type="button" class="mission-chip${mission.claimable ? ' ready' : ''}" id="btn-mission-chip" aria-label="เปิดดูภารกิจ">
+         ${icon('star', 16)}
+         <span>${mission.label}</span>
+       </button>`
+    : '';
   return `
     <div class="city-area">
       <div class="city-flag" aria-hidden="true">
         <span data-flag="${flagId}" data-flag-size="28"></span>
         <span>${stageBadge}</span>
       </div>
+      ${missionChipHtml}
       <div class="city-fit">
         ${sliceSvg(renderCityScene(S))}
         ${pinsHtml}

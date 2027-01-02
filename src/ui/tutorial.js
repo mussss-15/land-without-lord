@@ -44,10 +44,11 @@ export function pickTutorialKey(app) {
     return null;
   }
 
-  // ไม่ซ้อนทับหน้าอีเวนท์ใหญ่ อีเวนท์ทางเลือก วิกฤต หรือม้วนสรุปสิ้นฤดู
+  // ไม่ซ้อนทับหน้าอีเวนท์ใหญ่ อีเวนท์ท้องถิ่น อีเวนท์ทางเลือก วิกฤต หรือม้วนสรุปสิ้นฤดู
   if (
     S.events?.activeModal ||
     S.local?.lastChoiceOutcome ||
+    E.getPendingIncident(S) ||
     (S.turnPhase === 'play' && E.getActiveChoiceInstance(S)) ||
     S.crisis ||
     S.turnPhase === 'report'

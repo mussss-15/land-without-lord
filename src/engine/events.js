@@ -49,6 +49,7 @@ export const EVENT_RULES = Object.freeze({
     m: 5,
     rumorBefore: 1,
     act: 1,
+    minModalTier: 1,
     needs: () => true,
     apply(S) {
       if (S.world.cities.yingzhou) S.world.cities.yingzhou.own = 'rebel';
@@ -68,6 +69,7 @@ export const EVENT_RULES = Object.freeze({
     m: 2,
     rumorBefore: 1,
     act: 1,
+    minModalTier: 2,
     needs: () => true,
     apply(S) {
       if (S.world.cities.haozhou) S.world.cities.haozhou.own = 'rebel';
@@ -88,6 +90,7 @@ export const EVENT_RULES = Object.freeze({
     m: 5,
     rumorBefore: 1,
     act: 1,
+    minModalTier: 2,
     needs: () => true,
     apply(S) {
       S.factions.zhou.born = true;
@@ -108,6 +111,7 @@ export const EVENT_RULES = Object.freeze({
     m: 12,
     rumorBefore: 2,
     act: 2,
+    minModalTier: 3,
     needs: S => Boolean(S.factions.yuan.alive && S.factions.yuan.centralArmy),
     apply(S) {
       S.factions.yuan.centralArmy = false;
@@ -130,6 +134,7 @@ export const EVENT_RULES = Object.freeze({
     m: 2,
     rumorBefore: 1,
     act: 2,
+    minModalTier: 3,
     needs: S => Boolean(S.factions.song.liuAlive),
     apply(S) {
       S.factions.song.born = true;
@@ -157,6 +162,7 @@ export const EVENT_RULES = Object.freeze({
     m: 3,
     rumorBefore: 2,
     act: 2,
+    minModalTier: 3,
     needs: S => Boolean(S.factions.zhu.alive && S.world.cities.jiqing?.own !== 'us'),
     apply(S) {
       if (S.world.cities.jiqing) {
@@ -186,6 +192,7 @@ export const EVENT_RULES = Object.freeze({
     m: 8,
     rumorBefore: 1,
     act: 3,
+    minModalTier: 3,
     needs: S => Boolean(S.factions.zhou.alive && S.factions.yuan.alive),
     apply(S) {
       S.factions.zhou.submittedYuan = true;
@@ -208,6 +215,7 @@ export const EVENT_RULES = Object.freeze({
     m: 5,
     rumorBefore: 2,
     act: 3,
+    minModalTier: 3,
     needs: S => Boolean(S.factions.tianwan.alive && S.factions.tianwan.xuAlive && S.factions.tianwan.chenAlive),
     apply(S) {
       for (const c of Object.values(S.world.cities)) {
@@ -236,6 +244,7 @@ export const EVENT_RULES = Object.freeze({
     m: 6,
     rumorBefore: 1,
     act: 3,
+    minModalTier: 3,
     needs: S => Boolean(S.factions.yuan.alive && S.factions.yuan.chaghanAlive),
     apply(S) {
       S.factions.yuan.chaghanAlive = false;
@@ -257,6 +266,7 @@ export const EVENT_RULES = Object.freeze({
     m: 8,
     rumorBefore: 2,
     act: 4,
+    minModalTier: 3,
     needs: S => Boolean(S.factions.zhu.alive && S.factions.han.alive && areAdjacent(S, 'zhu', 'han')),
     apply() {
       return { branch: 'main', lakeWar: true, sides: ['zhu', 'han'] };
@@ -275,6 +285,7 @@ export const EVENT_RULES = Object.freeze({
     m: 9,
     rumorBefore: 2,
     act: 4,
+    minModalTier: 3,
     needs: S => Boolean(S.factions.zhou.alive && regionShare(S, 'zhu', 'jiangnan') > 0.5),
     apply(S) {
       for (const c of Object.values(S.world.cities)) {
@@ -295,6 +306,7 @@ export const EVENT_RULES = Object.freeze({
     m: 8,
     rumorBefore: 2,
     act: 4,
+    minModalTier: 3,
     needs: S => Boolean(S.world.modifiers.northOpen && S.factions.yuan.alive && countCities(S, 'yuan') <= 3),
     apply(S) {
       if (S.world.cities.dadu) S.world.cities.dadu.own = 'neutral';
@@ -347,14 +359,31 @@ export function triggerSeasonEvent(S, eventsData = null) {
       return { fired: rule.id, branch, modal: null, outcome };
     }
 
+    const title = data?.title || rule.id;
+    const text = branch === 'main' ? (data?.text || '') : (data?.else || data?.text || '');
+    const minModalTier = rule.minModalTier ?? 1;
+    if ((S.tier || 1) < minModalTier) {
+      S.local.pendingWorldDispatches ||= [];
+      S.local.pendingWorldDispatches.push({
+        id: rule.id,
+        y: rule.y,
+        m: rule.m,
+        season: rule.season,
+        title,
+        text,
+      });
+      addLog(S, 'world-dispatch', { id: rule.id, title });
+      return { fired: rule.id, branch, modal: null, dispatched: true, outcome };
+    }
+
     const modal = {
       id: rule.id,
       branch,
       y: rule.y,
       m: rule.m,
       season: rule.season,
-      title: data?.title || rule.id,
-      text: branch === 'main' ? (data?.text || '') : (data?.else || data?.text || ''),
+      title,
+      text,
       picture: data?.picture || null,
       picture_first: data?.picture_first || null,
       sound: data?.sound || 'gong',

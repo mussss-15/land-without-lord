@@ -689,7 +689,7 @@ function dutyStatusText(S, kind) {
   const ds = S.local.dutyState || {};
   const qList = S.local.choiceQueue || [];
   if (kind === 'draft') {
-    if (qList.some(x => x.id === 'yuan-corvee')) return 'รอผู้เล่นตัดสินใจ (หมายเกณฑ์ใบไม้ผลิ)';
+    if (qList.some(x => x.id === 'yuan-corvee' || x.id === 'yuan-corvee-1351')) return 'รอผู้เล่นตัดสินใจ (หมายเกณฑ์ใบไม้ผลิ)';
     if (!ds.draftDone) return S.q === 0 ? 'รอขุนนางหยวนส่งหมายเกณฑ์' : 'ยังไม่มีหมายเกณฑ์';
     if (ds.draftOutcome === 'full') return `ส่งครบ ${N(S.local.sentDraft)} คน`;
     if (ds.draftOutcome === 'bribe_half') return 'จ่ายสินบนลดยอด (ลงบัญชีผ่านครบ)';
@@ -698,7 +698,9 @@ function dutyStatusText(S, kind) {
     return 'ไม่ต้องส่งในปีนี้';
   }
   if (kind === 'quota') {
-    if (qList.some(x => x.id === 'yuan-tax-envoy')) return 'รอผู้เล่นตัดสินใจ (ขบวนเก็บส่วย)';
+    if (qList.some(x => x.id === 'yuan-tax-envoy' || x.id === 'yuan-tax-1351' || x.id === 'autumn-levy-1352' || x.id === 'pre-climax-offer')) {
+      return 'รอผู้เล่นตัดสินใจ (ส่วยใบไม้ร่วง)';
+    }
     if (!ds.quotaDone) return S.q < 2 ? 'รอขบวนเก็บส่วยในฤดูใบไม้ร่วง' : 'ยังไม่ถึงกำหนด';
     if (ds.quotaOutcome === 'full') return `ส่งข้าวครบ ${N(S.local.sentQuota)} สือ`;
     if (ds.quotaOutcome === 'silver_comp') return 'ส่งข้าวครึ่งหนึ่ง + ชดเชยเงิน (ผ่านครบ)';
@@ -707,15 +709,46 @@ function dutyStatusText(S, kind) {
     return 'ไม่ต้องส่งในปีนี้';
   }
   if (kind === 'rebel') {
-    if (qList.some(x => x.id === 'rebel-grain-ask')) return 'รอผู้เล่นตัดสินใจ (ผู้ส่งสารผ้าแดง)';
+    if (qList.some(x => x.id === 'rebel-grain-ask' || x.id === 'autumn-levy-1352' || x.id === 'pre-climax-offer')) {
+      return 'รอผู้เล่นตัดสินใจ (ผู้ส่งสารผ้าแดง)';
+    }
     if (!ds.rebelDone) return S.q < 2 ? 'รอผู้ส่งสารผ้าแดงในฤดูใบไม้ร่วง' : 'ยังไม่ติดต่อมา';
     if (ds.rebelOutcome === 'full') return `ส่งเสบียงครบ ${N(S.local.sentR)} สือ`;
-    if (ds.rebelOutcome === 'half') return `แบ่งข้าวให้บางส่วน ${N(S.local.sentR)} สือ`;
+    if (ds.rebelOutcome === 'trade_iron' || ds.rebelOutcome === 'half') return `แลกเปลี่ยนบางส่วน ${N(S.local.sentR)} สือ`;
     if (ds.rebelOutcome === 'polite_no') return 'ปฏิเสธอย่างสุภาพ';
     if (ds.rebelOutcome === 'expel') return 'ขับไล่ผู้ส่งสารออกนอกเขต';
     return 'ไม่มีการทวงเสบียงในปีนี้';
   }
   return '';
+}
+
+function renderMissionCard(S, m, disOrder) {
+  const secId =
+    m.id === 'm-build-fort' ? 'sec-fort' : m.id === 'm-rank-r2' ? 'sec-ask' : `mission-${m.id}`;
+  const askAction =
+    m.id === 'm-rank-r2' && S.player.rank === 'r1'
+      ? `<button type="button" class="g-btn gold full-btn" id="btn-do-ask" style="margin-top:6px"${S.q !== 3 || S.local.asked ? ' disabled' : disOrder}>${oneOrderLabel(S.local.asked ? 'ถวายฎีกาแล้ว รอผลปลายหนาว' : 'ถวายฎีกา (เฉพาะหน้าหนาว)')}</button>`
+      : '';
+  const claimBtn = m.claimable
+    ? `<button type="button" class="g-btn gold full-btn" data-claim-mission="${m.id}" style="margin-top:6px">รับรางวัลภารกิจ (${m.rewardText})</button>`
+    : '';
+  return `
+    <div class="mission-card${m.completed ? ' done' : ''}" id="${secId}" data-mission-id="${m.id}" data-mission-track="${m.track}">
+      <div class="mission-card-head">
+        <b>${m.title}</b>
+        <span class="badge ${m.completed ? 'us' : 'gold'}">${m.doneCount}/${m.totalCount}</span>
+      </div>
+      <p class="hint-line" style="margin-bottom:6px">${m.desc}</p>
+      <ul class="ck">
+        ${m.checklist
+          .map(([label, ok]) => `<li class="${ok ? 'y' : ''}">${icon(ok ? 'approve' : 'lock', 18)}${label}</li>`)
+          .join('')}
+      </ul>
+      <div class="mission-reward">รางวัล: <b>${m.rewardText}</b>${m.claimed ? ' · รับแล้ว' : ''}</div>
+      ${askAction}
+      ${claimBtn}
+    </div>
+  `;
 }
 
 function renderPolTab(app) {
@@ -724,69 +757,36 @@ function renderPolTab(app) {
   const stanceMeta = E.getStanceMeta(S.player.stance);
   const canIndep = E.canDeclareIndependence(S);
   const lordName = S.diplomacy.lord ? E.FACTION_NAMES[S.diplomacy.lord] || S.diplomacy.lord : '';
+  const missions = E.getActiveMissions(S);
 
-  // กล่อง "เป้าหมายขั้นถัดไป" เพียงกล่องเดียว ไม่ซ้อนเช็กลิสต์เก่าที่ผ่านไปแล้ว
-  let nextGoalHtml = '';
-  if (S.player.rank === 'r1') {
-    const askItems = E.askList(S);
-    nextGoalHtml = `
-      <div class="goal-card" id="sec-ask">
-        <h3>เป้าหมายขั้นถัดไป: ถวายฎีกาขอเป็นนายตำบล</h3>
-        <p class="hint-line">ถวายได้ในฤดูหนาว · ได้สิทธิ์ +1 คำสั่งหน้าหนาว และแจกข้าวช่วยหมู่บ้านประหยัดขึ้น 15%</p>
-        <ul class="ck">
-          ${askItems
-            .map(([label, ok]) => `<li class="${ok ? 'y' : ''}">${icon(ok ? 'approve' : 'lock', 20)}${label}</li>`)
-            .join('')}
-        </ul>
-        <button type="button" class="g-btn gold full-btn" id="btn-do-ask"${S.q !== 3 || S.local.asked ? ' disabled' : disOrder}>${oneOrderLabel(S.local.asked ? 'ถวายฎีกาแล้ว รอผลปลายหนาว' : 'ถวายฎีกา')}</button>
-      </div>
-    `;
-  } else if (S.tier < 2 && S.year >= 1352) {
-    const fortItems = E.fortChecklist(S);
-    nextGoalHtml = `
-      <div class="goal-card" id="sec-fort">
-        <h3>เป้าหมายขั้นถัดไป: เกณฑ์เลื่อนขั้นเป็นป้อม</h3>
-        <p class="hint-line">รวมหมู่บ้านรอบข้าง 2–3 แห่งจะช่วยให้จำนวนราษฎรถึง 2,200 คนได้เร็วขึ้น</p>
-        <ul class="ck">
-          ${fortItems
-            .map(([label, ok]) => `<li class="${ok ? 'y' : ''}">${icon(ok ? 'approve' : 'lock', 20)}${label}</li>`)
-            .join('')}
-        </ul>
-      </div>
-    `;
-  } else if (S.tier >= 2 && S.player.rank !== 'r3') {
+  // กล่องเลื่อนขั้นนายอำเภอ (เมื่อเป็นป้อมแล้ว)
+  let countyGoalHtml = '';
+  if (S.tier >= 2 && S.player.rank !== 'r3') {
     const countyItems = E.countyChecklist(S);
     const canCounty = E.canPromoteToCounty(S);
-    nextGoalHtml = `
+    countyGoalHtml = `
       <div class="goal-card" id="sec-county">
         <h3>เป้าหมายขั้นถัดไป: ตั้งเขตอำเภอ (ยศนายอำเภอ)</h3>
-        <p class="hint-line">ได้ 5 คำสั่ง/ฤดู และขยายฐานปกครองขึ้นเป็นระดับอำเภอ</p>
+        <p class="hint-line">ได้ 5 คำสั่ง/ฤดู และปลดล็อกกำลังรบระดับอำเภอ</p>
         <ul class="ck">
           ${countyItems
-            .map(([label, ok]) => `<li class="${ok ? 'y' : ''}">${icon(ok ? 'approve' : 'lock', 20)}${label}</li>`)
+            .map(([label, ok]) => `<li class="${ok ? 'y' : ''}">${icon(ok ? 'approve' : 'lock', 18)}${label}</li>`)
             .join('')}
         </ul>
         <button type="button" class="g-btn gold full-btn" id="btn-promote-county"${!canCounty || S.home.orders < 1 ? ' disabled' : ''}>${oneOrderLabel('ตั้งเขตอำเภอ')}</button>
       </div>
     `;
   } else if (S.player.rank === 'r3') {
-    nextGoalHtml = `
+    countyGoalHtml = `
       <div class="goal-card" id="sec-county">
         <h3>ฐานะปัจจุบัน: นายอำเภอ (ขั้น 3)</h3>
         <p class="ok" style="margin:0">ดำรงตำแหน่งนายอำเภอแล้ว (5 คำสั่ง/ฤดู) — ขั้นเจ้าเมือง (ขั้น 4) เตรียมเปิดในอัปเดตถัดไป</p>
       </div>
     `;
-  } else {
-    nextGoalHtml = `
-      <div class="goal-card" id="sec-fort">
-        <h3>เป้าหมายขั้นถัดไป: เตรียมความพร้อมสู่ปี ค.ศ. 1352</h3>
-        <p class="hint-line">ได้รับแต่งตั้งเป็นนายตำบลแล้ว สะสมข้าวและกำลังคนรอปลดล็อกขั้นป้อมในปีหน้า</p>
-      </div>
-    `;
   }
 
   return `
-    <h2>การเมือง</h2>
+    <h2>การเมืองและภารกิจ</h2>
     <div class="stance-card" id="sec-stance">
       <div class="badge-row" style="margin-bottom:4px">
         <span class="badge gold">จุดยืนทางการเมือง</span>
@@ -802,11 +802,28 @@ function renderPolTab(app) {
       <li>ชื่อเสียง <b>${E.word('fame', S.home.fame)}</b></li>
     </ul>
 
+    <div class="mission-track-group" id="sec-missions">
+      <h3 style="margin-top:4px">ภารกิจฐานที่มั่น</h3>
+      ${
+        missions.settlement.length
+          ? missions.settlement.map(m => renderMissionCard(S, m, disOrder)).join('')
+          : '<p class="hint-line">บรรลุภารกิจฐานที่มั่นในบทนี้แล้ว</p>'
+      }
+      <h3>ภารกิจยศและบารมี</h3>
+      ${
+        missions.career.length
+          ? missions.career.map(m => renderMissionCard(S, m, disOrder)).join('')
+          : '<p class="hint-line">บรรลุภารกิจยศและบารมีในบทนี้แล้ว</p>'
+      }
+    </div>
+
+    ${countyGoalHtml}
+
     ${
       S.diplomacy.lord
         ? `<div class="vassal-card" id="sec-vassal">
              <b>สถานะเมืองขึ้น: ขึ้นต่อฝ่าย${lordName}</b>
-             <p>${canIndep ? 'กองกำลังของท่านแกร่งพอจะชักธงตนเองและประกาศปลดแอกได้แล้ว' : 'ต้องมีทหารประจำอย่างน้อย 120 คน หรือตั้งขั้นป้อมแล้ว จึงจะประกาศอิสรภาพได้'}</p>
+             <p>${canIndep ? 'กองกำลังของท่านแกร่งพอจะชักธงตนเองและประกาศปลดแอกได้แล้ว' : 'ต้องมีทหารประจำอย่างน้อย 160 คน หรือตั้งขั้นป้อมแล้ว จึงจะประกาศอิสรภาพได้'}</p>
              <button type="button" class="g-btn danger full-btn" id="btn-declare-independence" style="margin-top:8px"${canIndep ? '' : ' disabled'}>ประกาศอิสรภาพ (ปลดแอกจากฝ่าย${lordName})</button>
            </div>`
         : ''
@@ -821,8 +838,6 @@ function renderPolTab(app) {
         ${S.year >= 1352 || S.local.rebelUnlocked ? `<li>เสบียงฝ่ายผ้าแดง <b>${dutyStatusText(S, 'rebel')}</b></li>` : ''}
       </ul>
     </div>
-
-    ${nextGoalHtml}
   `;
 }
 
@@ -1007,7 +1022,7 @@ function renderEndConfirm(app) {
   if (f.z.spoil > 20) warns.push(`ข้าวล้นยุ้ง จะเสีย ${N(f.z.spoil)} สือ`);
 
   const woodAvail = S.home.wood + S.home.jobs.forest * E.C.log;
-  const woodNeed = E.people(S) * E.C.firewood;
+  const woodNeed = Math.round(E.people(S) * E.C.firewood * E.activeFirewoodMult(S));
   if (S.q === 3 && woodAvail < woodNeed) {
     warns.push(`ฟืนหน้าหนาวขาด ${N(woodNeed - woodAvail)} ท่อน (ชาวบ้านจะหนาวตาย)`);
   } else if (S.q === 2 && woodAvail < woodNeed * 0.8) {
@@ -1443,6 +1458,20 @@ export function attachPanels(app) {
       a.playSfx('stamp');
       a.toast(`จับกุม ${res.officer.name} เรียบร้อยแล้ว`);
       a.render(true);
+      return true;
+    }
+
+    if (btn.dataset.claimMission) {
+      const res = E.claimMission(S, btn.dataset.claimMission);
+      if (!res.ok) {
+        a.playSfx('error');
+        a.toast(res.error || 'ยังไม่สามารถรับรางวัลได้');
+        return true;
+      }
+      a.playSfx('rank');
+      a.save();
+      a.render(true);
+      a.toast(`รับรางวัลภารกิจ: ${res.rewardText}`);
       return true;
     }
 

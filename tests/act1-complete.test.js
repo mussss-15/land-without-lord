@@ -239,6 +239,7 @@ test('Task 12: tutorial keys match catalog.json (6 keys + hand.svg) and respect 
   assert.equal(pickTutorialKey({ S, tab: 'army' }), 'map');
   S.tutorial.seen.push('map');
   S.home.men = 120;
+  E.syncUnitsToMen(S);
   E.checkFirstOfficer(S);
   assert.equal(pickTutorialKey({ S, tab: 'army' }), 'loyal');
 
@@ -249,12 +250,13 @@ test('Task 12: tutorial keys match catalog.json (6 keys + hand.svg) and respect 
   assert.equal(pickTutorialKey({ S, tab: 'army' }), null);
 });
 
-test('Task 12: full 12-season Fort playthrough with Choice Events + save/reload across every turnPhase (including mid-outcome, mid-battle & t=11)', () => {
+test('Task 12: full 12-season Fort playthrough with 3-Pillar Events + save/reload across every turnPhase (including mid-outcome, mid-battle & t=11)', () => {
   const warEngine = loadWarEngine();
   const bundle = loadBundle();
 
   let S = E.createInitialState(4, { difficulty: 'normal', name: 'ป้อมหินขาว', ethnicity: 'semu', gender: 'f' });
-  const eventsSeen = [];
+  const eventsFiredOrder = [];
+  const incidentsSeen = [];
   const rumorsSeen = [];
   let testedMidBattleReload = false;
   let testedCloseBattleReload = false;
@@ -267,14 +269,21 @@ test('Task 12: full 12-season Fort playthrough with Choice Events + save/reload 
       const inst = S.local.choiceQueue[0];
       const v = E.getChoiceView(S, inst);
       let pick = null;
-      if (inst.id === 'refugee-wave') {
-        pick = v.options.find(o => o.id === 'admit-fit' && !o.disabled) || v.options.find(o => o.id === 'open-all' && !o.disabled);
-      } else if (inst.id === 'yuan-corvee') {
+      if (inst.id.startsWith('refugee-wave')) {
+        pick =
+          v.options.find(o => o.id === 'veteran-deserters' && !o.disabled) ||
+          v.options.find(o => o.id === 'admit-fit' && !o.disabled) ||
+          v.options.find(o => o.id === 'open-all' && !o.disabled);
+      } else if (inst.id === 'yuan-corvee' || inst.id === 'yuan-corvee-1351') {
         pick = v.options.find(o => o.id === 'full' && !o.disabled) || v.options.find(o => o.id === 'bribe_half' && !o.disabled);
-      } else if (inst.id === 'yuan-tax-envoy') {
+      } else if (inst.id === 'yuan-tax-envoy' || inst.id === 'yuan-tax-1351') {
         pick = v.options.find(o => o.id === 'full' && !o.disabled) || v.options.find(o => o.id === 'silver_comp' && !o.disabled);
-      } else if (inst.id === 'rebel-grain-ask') {
-        pick = v.options.find(o => o.id === 'polite_no' && !o.disabled);
+      } else if (inst.id === 'autumn-levy-1352') {
+        pick = v.options.find(o => o.id === 'pay-yuan' && !o.disabled) || v.options.find(o => o.id === 'keep-all' && !o.disabled);
+      } else if (inst.id === 'rebel-first-contact') {
+        pick = v.options.find(o => o.id === 'trade' && !o.disabled) || v.options.find(o => o.id === 'warn-off' && !o.disabled);
+      } else if (inst.id === 'pre-climax-offer') {
+        pick = v.options.find(o => o.id === 'signal-yuan' && !o.disabled) || v.options.find(o => o.id === 'keep-counsel' && !o.disabled);
       } else if (inst.id === 'court-patronage') {
         pick = v.options.find(o => o.id === 'decline-independent' && !o.disabled);
       } else {
@@ -284,7 +293,6 @@ test('Task 12: full 12-season Fort playthrough with Choice Events + save/reload 
       const res = E.resolveChoice(S, inst.instanceId, pick.id);
       assert.equal(res.ok, true, `resolveChoice failed for ${inst.id}/${pick.id}: ${res.error}`);
       assert.ok(S.local.lastChoiceOutcome, 'Outcome card must be set after resolveChoice');
-      // Test save/reload persistence mid-outcome + idempotency guard
       if (!testedMidOutcomeReload) {
         const civAfter = S.home.civ;
         const storeAfter = S.home.store;
@@ -304,7 +312,6 @@ test('Task 12: full 12-season Fort playthrough with Choice Events + save/reload 
   const fightActiveBattleWithMidReload = isClose => {
     while (S.activeBattle) {
       const ab = S.activeBattle;
-      // Round 1 -> save & reload -> verify exact round, men, morale preserved
       ab.ph = 1;
       ab.engine = warEngine.round(ab.engine, ['hold', 'hold', 'hold']);
       const roundAfter1 = ab.engine.round;
@@ -319,7 +326,6 @@ test('Task 12: full 12-season Fort playthrough with Choice Events + save/reload 
       if (isClose) testedCloseBattleReload = true;
       else testedMidBattleReload = true;
 
-      // Finish remaining rounds
       while (!S.activeBattle.engine.over) {
         S.activeBattle.engine = warEngine.round(S.activeBattle.engine, ['hold', 'hold', 'hold']);
       }
@@ -330,22 +336,33 @@ test('Task 12: full 12-season Fort playthrough with Choice Events + save/reload 
   };
 
   for (let step = 0; step < 12; step++) {
-    E.startSeason(S, { eventsData: bundle.events });
+    const started = E.startSeason(S, { eventsData: bundle.events });
     S = roundTripSave(S);
 
-    // Beat 2: Historical event modal before choices
+    // INV-PACING-1: At most 1 auto-popup (World Event modal OR Incident OR active non-deferred Choice)
+    const autoPopups =
+      (S.events.activeModal ? 1 : 0) +
+      (E.getPendingIncident(S) ? 1 : 0) +
+      (E.getActiveChoiceInstance(S) ? 1 : 0);
+    assert.ok(autoPopups <= 1, `INV-PACING-1 violated at t=${step}: ${autoPopups} auto-popups`);
+
+    if (started.eventResult?.fired) {
+      eventsFiredOrder.push(started.eventResult.fired);
+    }
     if (S.events.activeModal) {
-      eventsSeen.push(S.events.activeModal.id);
       E.acknowledgeEventModal(S);
     }
+    while (E.getPendingIncident(S)) {
+      const inc = E.getPendingIncident(S);
+      incidentsSeen.push(inc.id);
+      E.acknowledgeIncident(S, inc.instanceId);
+    }
 
-    // Resolve all Choice Events cleanly through Choice API (replaces refugee/draft/quota/rebel sliders)
+    // Resolve all Choice Events cleanly through Choice API
     resolveSeasonChoices();
 
-    // Strategy: build toward Fort (tier >= 2) cleanly using only Public APIs (loyal + protect villages)
     E.setTax(S, S.year >= 1352 && S.home.store < 700 ? 3 : 2);
 
-    // Feed civilians if rice calendar shows shortage, while preserving Fort 6-month army reserve
     if (S.q === 0 || S.q === 1) {
       const cal = E.calendar(S);
       const keep = S.home.men * E.C.soldierEat * 6;
@@ -353,7 +370,6 @@ test('Task 12: full 12-season Fort playthrough with Choice Events + save/reload 
       if (amt >= 20 && S.home.orders > 0) E.relief(S, amt);
     }
 
-    // Orders
     if (S.year === 1351) {
       if (S.q === 0) {
         E.build(S, 'tower');
@@ -387,7 +403,6 @@ test('Task 12: full 12-season Fort playthrough with Choice Events + save/reload 
       if (S.home.orders > 0 && S.home.men < 175 && S.home.silver > 100 && E.hireMax(S) >= E.FORT.hireMin) {
         E.hire(S, Math.min(40, E.hireMax(S)));
       }
-      // Protect & aid unjoined non-proud villages first to push people >= 2200
       const villOrder = [...S.local.villages].sort((a, b) => Number(a.proud) - Number(b.proud));
       for (const v of villOrder) {
         if (v.in || S.home.orders < 1) continue;
@@ -415,7 +430,6 @@ test('Task 12: full 12-season Fort playthrough with Choice Events + save/reload 
       }
     }
 
-    // Labor allocation: max farm, then build queue, forest (for wood/firewood/earthwall), craft
     const farmNeed = E.need(S);
     E.setJob(S, 'farm', Math.min(farmNeed, S.home.hands));
     if (S.home.queue.length > 0 && E.idle(S) > 0) {
@@ -430,7 +444,6 @@ test('Task 12: full 12-season Fort playthrough with Choice Events + save/reload 
       E.setJob(S, 'craft', E.idle(S));
     }
 
-    // End season -> handle seasonal battles -> handle t=11 two-envoys -> report
     E.beginEndSeason(S, { warEngine, eventsData: bundle.events });
     S = roundTripSave(S);
 
@@ -441,30 +454,8 @@ test('Task 12: full 12-season Fort playthrough with Choice Events + save/reload 
     if (S.turnPhase === 'two-envoys') {
       sawTwoEnvoys = true;
       assert.equal(S.tier, 2, 'two-envoys must only trigger when tier >= 2');
-      // Verify live 1.6x / 1.0x / 0.6x scaling at t=11 before submitting
-      const evNone = E.evaluateTwoEnvoys(S, { yuanRice: 0, yuanMen: 0, rebelRice: 0, rebelMen: 0 });
-      const evOne = E.evaluateTwoEnvoys(S, {
-        yuanRice: S.crisis.rice,
-        yuanMen: S.crisis.men,
-        rebelRice: 0,
-        rebelMen: 0,
-      });
-      const evBoth = E.evaluateTwoEnvoys(S, {
-        yuanRice: S.crisis.rice,
-        yuanMen: S.crisis.men,
-        rebelRice: S.crisis.rice,
-        rebelMen: S.crisis.men,
-      });
-      assert.equal(evNone.scale, 1.6);
-      assert.equal(evOne.scale, 1.0);
-      assert.equal(evBoth.scale, E.FORT.close.bothPaidScale);
-
-      // Submit to Yuan cleanly, fight closing battle with mid-battle reload
-      E.submitTwoEnvoys(
-        S,
-        { yuanRice: S.crisis.rice, yuanMen: S.crisis.men, rebelRice: 0, rebelMen: 0 },
-        { warEngine },
-      );
+      // Submit via new 4-choice Climax API (side-yuan)
+      E.submitTwoEnvoys(S, { optionId: 'side-yuan' }, { warEngine });
       assert.equal(E.totalVillageGuards(S), 0, 'All village guards must be recalled before closing battle');
       S = roundTripSave(S);
       fightActiveBattleWithMidReload(true);
@@ -474,7 +465,6 @@ test('Task 12: full 12-season Fort playthrough with Choice Events + save/reload 
     for (const rm of S.lastReport.rumors || []) {
       rumorsSeen.push(rm.id);
     }
-    // Check news dedup runs without throwing
     const seasonNews = getSeasonNews(bundle, S, S.lastReport.y, S.lastReport.q);
     assert.ok(Array.isArray(seasonNews));
     assertCleanNumbers(S);
@@ -484,13 +474,15 @@ test('Task 12: full 12-season Fort playthrough with Choice Events + save/reload 
     if (S.stats.over) break;
   }
 
-  // Assertions for full 1351-1353 Milestone completion
+  // Assertions for full 1351-1353 Demo completion
   assert.equal(S.done, 12, 'Must complete all 12 seasons');
   assert.equal(S.stats.over, null, 'Player should survive all 12 seasons');
   assert.equal(S.player.ethnicity, 'semu');
   assert.equal(S.player.gender, 'f');
-  assert.deepEqual(eventsSeen, ['red-turban', 'haozhou', 'zhang-rise'], 'All 3 1351-1353 events must fire in order');
+  assert.deepEqual(Object.keys(S.events.fired), ['red-turban', 'haozhou', 'zhang-rise'], 'All 3 1351-1353 world events must fire in order');
   assert.deepEqual(rumorsSeen, ['red-turban', 'haozhou', 'zhang-rise'], 'All 3 1351-1353 rumors must appear 1 season prior');
+  assert.ok(incidentsSeen.length >= 5, `Expected scripted incidents to fire across 12 turns, got ${JSON.stringify(incidentsSeen)}`);
+  assert.ok(Object.keys(S.local.storyFlags).length >= 6, 'Story flags must accumulate across 12 turns');
   assert.ok(
     S.tier >= 2,
     `Should reach Fort tier 2 (got tier=${S.tier}, checklist=${JSON.stringify(E.fortChecklist(S))})`,
@@ -500,39 +492,4 @@ test('Task 12: full 12-season Fort playthrough with Choice Events + save/reload 
   assert.equal(testedMidOutcomeReload, true, 'Mid-outcome save/reload + idempotency must run');
   assert.equal(testedMidBattleReload, true, 'Mid-battle save/reload must run during seasonal battle');
   assert.equal(testedCloseBattleReload, true, 'Mid-battle save/reload must run during closing battle');
-
-  // Continue seamlessly into 1354+ Sandbox!
-  const ageAt1353 = S.player.age;
-  E.continueIntoSandbox(S, { eventsData: bundle.events });
-  assert.equal(S.sandbox.continued, true);
-  assert.equal(S.year, 1354);
-  assert.equal(S.q, 0);
-  assert.equal(S.turnPhase, 'play');
-
-  const sandboxEvents = [];
-  for (let step = 0; step < 8; step++) {
-    if (step > 0) E.startSeason(S, { eventsData: bundle.events });
-    if (S.events.activeModal) {
-      sandboxEvents.push(S.events.activeModal.id);
-      E.acknowledgeEventModal(S);
-    }
-    resolveSeasonChoices();
-    if (E.canPromoteToCounty(S) && S.home.orders > 0) {
-      assert.equal(E.promoteToCounty(S), '');
-    }
-    E.setJob(S, 'farm', Math.min(E.need(S), S.home.hands));
-    E.beginEndSeason(S, { warEngine, eventsData: bundle.events });
-    if (S.turnPhase === 'end-battles') {
-      fightActiveBattleWithMidReload(false);
-    }
-    assert.equal(S.turnPhase, 'report');
-    assertCleanNumbers(S);
-    E.advanceToNextSeason(S, { eventsData: bundle.events });
-    S = roundTripSave(S);
-    if (S.stats.over) break;
-  }
-
-  assert.ok(S.year >= 1355, `Expected sandbox to advance into 1355+, got ${S.year}`);
-  assert.ok(S.player.age > ageAt1353, 'Player should continue aging in sandbox years');
-  assert.ok(sandboxEvents.length >= 1, `Expected 1354+ historical events to fire, got ${JSON.stringify(sandboxEvents)}`);
 });

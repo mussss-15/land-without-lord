@@ -12,7 +12,7 @@ function deepFreeze(obj) {
 }
 
 export const SAVE_KEY = 'lwl-save-v2';
-export const CURRENT_VERSION = 4;
+export const CURRENT_VERSION = 5;
 
 export const TURN_PHASES = deepFreeze([
   'play',
@@ -431,6 +431,84 @@ export const FACTION_NAMES = deepFreeze({
   bandit: 'โจร',
 });
 
+// 4 สายยูนิตประจำเดโม่ (ล็อกเพดานขั้น t3 ตาม INV-WAR-2: ห้ามข้ามไปใช้ sword t4)
+export const UNIT_BRANCH_IDS = deepFreeze(['spear', 'sword', 'ranged', 'cav']);
+
+export const UNIT_BRANCHES = deepFreeze({
+  spear: {
+    id: 'spear',
+    th: 'พลหอก',
+    short: 'หอก',
+    row: 0,
+    role: 'กันม้า · ตั้งรับเหนียว',
+    counter: 'ชนะกองม้า · แพ้พลดาบ',
+    tiers: ['fork', 'bamboo', 'spear'],
+    tierNames: {
+      fork: 'ชาวบ้านถือสามง่าม',
+      bamboo: 'อาสาหอกไผ่',
+      spear: 'พลหอกอำเภอ',
+    },
+    extraSilverY1: 0,
+    extraSilver: 0,
+    ironPerManWithSmith: 0,
+    maxShare: 1,
+  },
+  sword: {
+    id: 'sword',
+    th: 'พลดาบ',
+    short: 'ดาบ',
+    row: 0,
+    role: 'บุกทะลวง · ชนะหอก',
+    counter: 'ชนะพลหอก · แพ้ธนูไฟ',
+    tiers: ['cleaver', 'militia', 'rattan'],
+    tierNames: {
+      cleaver: 'คนครัวถือปังตอ',
+      militia: 'อาสาดาบ',
+      rattan: 'พลดาบโล่หวาย',
+    },
+    extraSilverY1: 0,
+    extraSilver: 0,
+    ironPerManWithSmith: 1,
+    maxShare: 1,
+  },
+  ranged: {
+    id: 'ranged',
+    th: 'พลยิง',
+    short: 'ยิง',
+    row: 1,
+    role: 'ยิงหนุนแถวหลัง · ยิงไฟ',
+    counter: 'ยิงฟรีแถวหลัง · แพ้กองม้า',
+    tiers: ['sling', 'hunter', 'archer'],
+    tierNames: {
+      sling: 'คนปาหิน',
+      hunter: 'พรานธนู',
+      archer: 'พลธนู',
+    },
+    extraSilverY1: 0,
+    extraSilver: 0,
+    ironPerManWithSmith: 0,
+    maxShare: 1,
+  },
+  cav: {
+    id: 'cav',
+    th: 'กองม้า',
+    short: 'ม้า',
+    row: 0,
+    role: 'เร็ว · โอบหลัง · สอดแนม',
+    counter: 'ชนะพลยิง · แพ้พลหอก',
+    tiers: ['donkey', 'scout', 'light'],
+    tierNames: {
+      donkey: 'คนขี่ลา',
+      scout: 'ม้าลาดตระเวน',
+      light: 'ม้าเบา',
+    },
+    extraSilverY1: 2,
+    extraSilver: 6,
+    ironPerManWithSmith: 0,
+    maxShare: 0.25,
+  },
+});
+
 export const DIFFICULTIES = deepFreeze(['normal', 'easy']);
 
 export const CONFIG = deepFreeze({
@@ -457,6 +535,8 @@ export const CONFIG = deepFreeze({
   EVENT_MODIFIERS,
   WORDS,
   FACTION_NAMES,
+  UNIT_BRANCH_IDS,
+  UNIT_BRANCHES,
   DIFFICULTIES,
 });
 

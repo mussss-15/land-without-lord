@@ -3,6 +3,7 @@
 
 import { C, FORT } from './config.js';
 import {
+  activeFirewoodMult,
   armyWage,
   calendar,
   firstMonth,
@@ -19,7 +20,7 @@ import { foeCount } from './battle.js';
 import { CHOICE_DEFS, getDeferredChoices } from './choices.js';
 import { activeOfficers } from './officers.js';
 import { seasonIndex } from './state.js';
-import { aidCost, homeMen, villageEffectiveGuard, villageName } from './villages.js';
+import { homeMen, villageEffectiveGuard, villageName } from './villages.js';
 
 const N = x => R(x).toLocaleString('en');
 
@@ -89,8 +90,8 @@ export function matters(S) {
     );
   }
 
-  // ฟืนไม่พอหน้าหนาว
-  const woodNeed = people(S) * C.firewood;
+  // ฟืนไม่พอหน้าหนาว (รวมตัวคูณพายุหนาว activeFirewoodMult ให้ตรงกับ forecast และ resolveSeasonEconomy)
+  const woodNeed = R(people(S) * C.firewood * activeFirewoodMult(S));
   const woodHave = S.home.wood + output(S).wood;
   if (S.q >= 2 && woodHave < woodNeed) {
     add('cold', S.q === 3 ? 1 : 0, { need: N(woodNeed), have: N(woodHave) }, ['jobs', 'trade']);
@@ -190,7 +191,7 @@ export function matters(S) {
     add('court-angry', S.q === 0 ? 1 : 0, {}, ['recruit', 'b:earthwall']);
   }
 
-  // หมู่บ้านรอบข้าง: restless (ยึดมาแล้วเฝ้าไม่พอ), unguarded (เข้าร่วมแล้วโล่ง), ask-guard, ask-rice, proud
+  // หมู่บ้านรอบข้าง: เหลือเฉพาะหมุดเตือนภัยจริงของหมู่บ้านใต้ธงเรา (restless เสี่ยงลุกฮือ, unguarded โล่งก่อนหน้าโจร)
   const restlessV = S.local.villages.find(v => v.in && v.bySword > 0 && villageEffectiveGuard(S, v) < FORT.forceGuard);
   if (restlessV) {
     add(
@@ -207,21 +208,6 @@ export function matters(S) {
     add('unguarded', S.q === 2 ? 1 : 0, { village: villageName(unguardedV.id) }, ['villages'], {
       villageId: unguardedV.id,
     });
-  }
-
-  const askGuardV = S.local.villages.find(v => !v.in && !v.proud && v.guard < 1);
-  if (askGuardV) {
-    add('ask-guard', 0, { village: villageName(askGuardV.id) }, ['villages'], { villageId: askGuardV.id });
-  }
-
-  const askRiceV = S.local.villages.find(v => !v.in && !v.proud && v.trust < FORT.join);
-  if (askRiceV && S.home.store >= aidCost(S)) {
-    add('ask-rice', 0, { village: villageName(askRiceV.id) }, ['villages'], { villageId: askRiceV.id });
-  }
-
-  const meng = S.local.villages.find(v => v.id === 'meng' && !v.in);
-  if (meng) {
-    add('proud', 0, { n: N(meng.pop) }, ['villages'], { villageId: 'meng' });
   }
 
   // รายการเช็กขั้นป้อม

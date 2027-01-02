@@ -8,6 +8,7 @@ import {
   PLAYER_ORIGINS,
   PLAYER_STANCES,
   TURN_PHASES,
+  UNIT_BRANCH_IDS,
 } from './config.js';
 import { mulberry32 } from './rng.js';
 
@@ -15,6 +16,46 @@ export { CURRENT_VERSION };
 
 export function seasonIndex(S) {
   return (S.year - 1351) * 4 + S.q;
+}
+
+export function createDefaultUnits() {
+  return { spear: 20, sword: 0, ranged: 10, cav: 0 };
+}
+
+export function splitUnitsFromMen(totalMen) {
+  const m = Math.max(0, Math.round(totalMen || 0));
+  const sword = Math.round(m * 0.15);
+  const ranged = Math.round(m * 0.3);
+  const cav = 0;
+  const spear = Math.max(0, m - sword - ranged - cav);
+  return { spear, sword, ranged, cav };
+}
+
+export function normalizeUnitsObject(units, totalMen) {
+  const target = Math.max(0, Math.round(totalMen || 0));
+  if (!units || typeof units !== 'object' || Array.isArray(units)) {
+    return splitUnitsFromMen(target);
+  }
+  const out = {
+    spear: Math.max(0, Math.round(Number(units.spear) || 0)),
+    sword: Math.max(0, Math.round(Number(units.sword) || 0)),
+    ranged: Math.max(0, Math.round(Number(units.ranged) || 0)),
+    cav: Math.max(0, Math.round(Number(units.cav) || 0)),
+  };
+  let sum = out.spear + out.sword + out.ranged + out.cav;
+  if (sum === target) return out;
+  if (sum < target) {
+    out.spear += target - sum;
+    return out;
+  }
+  let over = sum - target;
+  for (const k of ['spear', 'sword', 'ranged', 'cav']) {
+    const take = Math.min(over, out[k]);
+    out[k] -= take;
+    over -= take;
+    if (over <= 0) break;
+  }
+  return out;
 }
 
 export function createDefaultDutyState() {
@@ -92,6 +133,10 @@ export function createDefaultWorld() {
     modifiers: {
       ricePriceMult: 1,
       ricePriceUntil: -1,
+      firewoodMult: 1,
+      firewoodMultUntil: -1,
+      locustMult: 1,
+      locustMultUntil: -1,
       saltShortage: false,
       yuanNoReinforce: false,
       yuanWeakUntil: -1,
@@ -162,6 +207,7 @@ export function createInitialState(seed = 1, opts = {}) {
       civ: 590,
       hands: 265,
       men: 30,
+      units: createDefaultUnits(),
       vet: 0,
       arms: bonus.arms || 0,
       away: 0,
@@ -216,6 +262,10 @@ export function createInitialState(seed = 1, opts = {}) {
       lastChoiceOutcome: null,
       choiceHistory: {},
       dutyState: createDefaultDutyState(),
+      claimedMissions: [],
+      storyFlags: {},
+      incidentQueue: [],
+      firedIncidents: {},
       pendingWorldDispatches: [],
     },
 
@@ -383,6 +433,8 @@ export function migrateSave(raw) {
       base.crisis = null;
     }
 
+    base.home.units = splitUnitsFromMen(base.home.men);
+
     base.stats.dead = raw.dead ?? 0;
     base.stats.fled = raw.fled ?? 0;
     base.stats.hungry = raw.hungry ?? 0;
@@ -397,7 +449,7 @@ export function migrateSave(raw) {
       : { ok: false, error: 'validation-failed', issues: check.issues, state: null };
   }
 
-  // version === 2, 3, หรือ 4: เติมฟิลด์ที่อาจขาดโดยไม่ทับค่าเดิม
+  // version === 2, 3, 4, หรือ 5: เติมฟิลด์ที่อาจขาดโดยไม่ทับค่าเดิม
   const defaults = createInitialState(raw.seed ?? 1);
   const merged = deepMergeDefaults(defaults, raw);
   if (version === 2) {
@@ -438,7 +490,15 @@ export function migrateSave(raw) {
         ? 'rebel'
         : 'neutral';
 
-  // แปลง legacy refugee crisis -> choiceQueue (plain data)
+  // v4 -> v5: แปลง S.home.men -> S.home.units (55% spear / 15% sword / 30% ranged / 0 cav) หรือปรับให้ sum === men
+  merged.home.men = Math.max(0, Math.round(merged.home.men || 0));
+  if (version < 5 || !raw.home?.units) {
+    merged.home.units = splitUnitsFromMen(merged.home.men);
+  } else {
+    merged.home.units = normalizeUnitsObject(raw.home.units, merged.home.men);
+  }
+
+  // แปลงและเติมฟิลด์ local ของ v4/v5
   if (!Array.isArray(merged.local.choiceQueue)) {
     merged.local.choiceQueue = [];
   }
@@ -448,9 +508,52 @@ export function migrateSave(raw) {
   if (!merged.local.dutyState || typeof merged.local.dutyState !== 'object') {
     merged.local.dutyState = createDefaultDutyState();
   }
+  if (!Array.isArray(merged.local.claimedMissions)) {
+    merged.local.claimedMissions = [];
+  }
+  if (!merged.local.storyFlags || typeof merged.local.storyFlags !== 'object' || Array.isArray(merged.local.storyFlags)) {
+    merged.local.storyFlags = {};
+  }
+  if (!Array.isArray(merged.local.incidentQueue)) {
+    merged.local.incidentQueue = [];
+  }
+  if (!merged.local.firedIncidents || typeof merged.local.firedIncidents !== 'object' || Array.isArray(merged.local.firedIncidents)) {
+    merged.local.firedIncidents = {};
+  }
   if (!Array.isArray(merged.local.pendingWorldDispatches)) {
     merged.local.pendingWorldDispatches = [];
   }
+
+  // เติม modifiers ชั่วคราวของ v5
+  merged.world.modifiers.firewoodMult = Number.isFinite(merged.world.modifiers.firewoodMult)
+    ? merged.world.modifiers.firewoodMult
+    : 1;
+  merged.world.modifiers.firewoodMultUntil = Number.isFinite(merged.world.modifiers.firewoodMultUntil)
+    ? merged.world.modifiers.firewoodMultUntil
+    : -1;
+  merged.world.modifiers.locustMult = Number.isFinite(merged.world.modifiers.locustMult)
+    ? merged.world.modifiers.locustMult
+    : 1;
+  merged.world.modifiers.locustMultUntil = Number.isFinite(merged.world.modifiers.locustMultUntil)
+    ? merged.world.modifiers.locustMultUntil
+    : -1;
+
+  // เติมฟิลด์ v5 ใน activeBattle หากมีศึกค้างจากเซฟเก่า
+  if (merged.activeBattle && typeof merged.activeBattle === 'object') {
+    const ab = merged.activeBattle;
+    if (!Array.isArray(ab.laneBranch) || ab.laneBranch.length !== 3) {
+      ab.laneBranch = ['spear', 'spear', 'spear'];
+    }
+    if (!Array.isArray(ab.laneRanged) || ab.laneRanged.length !== 3) {
+      const mArr = Array.isArray(ab.men) && ab.men.length === 3 ? ab.men : [0, 0, 0];
+      ab.laneRanged = mArr.map(n => Math.floor(Math.max(0, Math.round(n || 0)) / 3));
+    }
+    ab.trickUsed = Boolean(ab.trickUsed);
+    if (ab.p2Trick === undefined) {
+      ab.p2Trick = null;
+    }
+  }
+
   if (raw.crisis?.on === 'refugee') {
     const t = seasonIndex(merged);
     const iid = `refugee-wave@${t}`;
@@ -554,6 +657,25 @@ export function validateSave(S) {
     }
   }
 
+  if (S.home) {
+    if (!S.home.units || typeof S.home.units !== 'object' || Array.isArray(S.home.units)) {
+      issues.push('home.units must be object');
+    } else {
+      let unitSum = 0;
+      for (const b of UNIT_BRANCH_IDS) {
+        const val = S.home.units[b];
+        if (typeof val !== 'number' || !Number.isInteger(val) || val < 0) {
+          issues.push(`home.units.${b} must be non-negative integer`);
+        } else {
+          unitSum += val;
+        }
+      }
+      if (unitSum !== Math.round(S.home.men || 0)) {
+        issues.push(`home.units sum (${unitSum}) must equal home.men (${Math.round(S.home.men || 0)})`);
+      }
+    }
+  }
+
   if (S.local && !Array.isArray(S.local.villages)) {
     issues.push('local.villages must be array');
   }
@@ -571,6 +693,21 @@ export function validateSave(S) {
     }
     if (!S.local.dutyState || typeof S.local.dutyState !== 'object' || Array.isArray(S.local.dutyState)) {
       issues.push('local.dutyState must be object');
+    }
+    if (!Array.isArray(S.local.claimedMissions)) {
+      issues.push('local.claimedMissions must be array');
+    }
+    if (!S.local.storyFlags || typeof S.local.storyFlags !== 'object' || Array.isArray(S.local.storyFlags)) {
+      issues.push('local.storyFlags must be object');
+    }
+    if (!Array.isArray(S.local.incidentQueue)) {
+      issues.push('local.incidentQueue must be array');
+    }
+    if (!S.local.firedIncidents || typeof S.local.firedIncidents !== 'object' || Array.isArray(S.local.firedIncidents)) {
+      issues.push('local.firedIncidents must be object');
+    }
+    if (!Array.isArray(S.local.pendingWorldDispatches)) {
+      issues.push('local.pendingWorldDispatches must be array');
     }
   }
 
@@ -595,6 +732,12 @@ export function validateSave(S) {
       if (typeof ab.field !== 'string') issues.push('activeBattle.field must be string');
       if (!Array.isArray(ab.men) || ab.men.length !== 3) issues.push('activeBattle.men must be length-3 array');
       if (!Array.isArray(ab.ord) || ab.ord.length !== 3) issues.push('activeBattle.ord must be length-3 array');
+      if (ab.laneBranch !== undefined && (!Array.isArray(ab.laneBranch) || ab.laneBranch.length !== 3)) {
+        issues.push('activeBattle.laneBranch must be length-3 array');
+      }
+      if (ab.laneRanged !== undefined && (!Array.isArray(ab.laneRanged) || ab.laneRanged.length !== 3)) {
+        issues.push('activeBattle.laneRanged must be length-3 array');
+      }
       if (ab.engine !== null && (typeof ab.engine !== 'object' || !Array.isArray(ab.engine.sq))) {
         issues.push('activeBattle.engine must be null or valid War.Engine state');
       }

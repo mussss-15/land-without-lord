@@ -1,7 +1,7 @@
 // แกนเศรษฐกิจและคำสั่งบริหารพื้นฐาน (ไม่แตะ DOM/window ใช้ได้ทั้ง Node และเบราว์เซอร์)
 // ใช้ months() ตัวเดียวกับทั้งการคาดการณ์บนแถบบน ปฏิทิน 12 เดือน และคิดผลจริงตอนปิดฤดู
 
-import { BUILDINGS, C, EVENT_MODIFIERS, FORT, LOAD, WORDS } from './config.js';
+import { BUILDINGS, C, EVENT_MODIFIERS, FORT, LOAD, UNIT_BRANCH_IDS, WORDS } from './config.js';
 import {
   addPlayerXp,
   playerBuildMultiplier,
@@ -10,10 +10,69 @@ import {
   playerTrainGain,
   recordMilestone,
 } from './player.js';
-import { seasonIndex } from './state.js';
+import { normalizeUnitsObject, seasonIndex } from './state.js';
 
 export const R = Math.round;
 export const cut = (x, a, b) => Math.max(a, Math.min(b, x));
+
+export function activeFirewoodMult(S) {
+  const m = S?.world?.modifiers;
+  if (!m || !Number.isFinite(m.firewoodMult) || m.firewoodMult <= 0) return 1;
+  if (m.firewoodMultUntil >= 0 && seasonIndex(S) <= m.firewoodMultUntil) {
+    return m.firewoodMult;
+  }
+  return 1;
+}
+
+export function activeLocustMult(S) {
+  const m = S?.world?.modifiers;
+  if (!m || !Number.isFinite(m.locustMult) || m.locustMult <= 0) return 1;
+  if (m.locustMultUntil >= 0 && seasonIndex(S) <= m.locustMultUntil) {
+    return m.locustMult;
+  }
+  return 1;
+}
+
+// รักษา invariant: sum(S.home.units) === Math.round(S.home.men) เสมอ
+export function syncUnitsToMen(S) {
+  if (!S?.home) return { spear: 0, sword: 0, ranged: 0, cav: 0 };
+  S.home.men = Math.max(0, R(S.home.men || 0));
+  S.home.units = normalizeUnitsObject(S.home.units, S.home.men);
+  return S.home.units;
+}
+
+// หักกำลังพลตามสัดส่วน (ใช้เฉพาะการสูญเสียนอกศึก: อดข้าว / ขาดเบี้ยหวัด / ส่งทูต)
+export function deductUnitsProportional(S, loss) {
+  if (!S?.home) return { spear: 0, sword: 0, ranged: 0, cav: 0 };
+  const units = syncUnitsToMen(S);
+  const total = UNIT_BRANCH_IDS.reduce((acc, k) => acc + units[k], 0);
+  const remove = cut(R(loss || 0), 0, total);
+  const removed = { spear: 0, sword: 0, ranged: 0, cav: 0 };
+  if (remove <= 0 || total <= 0) return removed;
+
+  let taken = 0;
+  for (const k of UNIT_BRANCH_IDS) {
+    const share = Math.min(units[k], Math.floor((units[k] * remove) / total));
+    units[k] -= share;
+    removed[k] += share;
+    taken += share;
+  }
+  let rem = remove - taken;
+  while (rem > 0) {
+    // หักเศษจากสายที่มีคนมากที่สุดก่อน
+    let best = null;
+    for (const k of UNIT_BRANCH_IDS) {
+      if (units[k] > 0 && (!best || units[k] > units[best])) best = k;
+    }
+    if (!best) break;
+    units[best] -= 1;
+    removed[best] += 1;
+    rem -= 1;
+  }
+  S.home.men = UNIT_BRANCH_IDS.reduce((acc, k) => acc + units[k], 0);
+  S.home.arms = Math.min(S.home.arms, S.home.men);
+  return removed;
+}
 
 export function sumJobs(jobs) {
   return (jobs.farm || 0) + (jobs.forest || 0) + (jobs.craft || 0) + (jobs.haul || 0) + (jobs.build || 0);
@@ -76,7 +135,7 @@ export function heartYieldMult(S) {
   return 1;
 }
 
-// เก็บเกี่ยว 3 ฤดูเพาะปลูก (ใบไม้ผลิ 22% / ร้อน 30% / ใบไม้ร่วง 48% ของผลผลิตปี) ส่วนฤดูหนาวทำนาไม่ได้ (= 0)
+// เก็บเกี่ยว 3 ฤดูเพาะปลูก (ใบไม้ผลิ 23% / ร้อน 27% / ใบไม้ร่วง 50% ของผลผลิตปี) ส่วนฤดูหนาวทำนาไม่ได้ (= 0)
 export function crop(S, rain = 1, qOverride = S.q) {
   if (qOverride === 3) return 0;
   const share = C.seasonHarvestShare[qOverride] || 0;
@@ -84,7 +143,8 @@ export function crop(S, rain = 1, qOverride = S.q) {
   const f = S.home.jobs.farm || 0;
   const perHand = qOverride === 1 ? C.tend : C.mu;
   const worked = Math.min(S.home.land, f * perHand);
-  return R(worked * (1 - C.seed) * C.yieldScale * share * rain * heartYieldMult(S));
+  const locust = qOverride === S.q ? activeLocustMult(S) : 1;
+  return R(worked * (1 - C.seed) * C.yieldScale * share * rain * locust * heartYieldMult(S));
 }
 
 // ประมาณการผลผลิตเมื่อทำนาเต็มที่ในฤดู q (ใช้พยากรณ์ปฏิทิน 12 เดือนข้างหน้า)
@@ -157,12 +217,15 @@ export function calendar(S, o = {}) {
   );
   const ds = S.local.dutyState || {};
   const qList = S.local.choiceQueue || [];
-  const legacyQuota =
-    !ds.quotaDone && S.local.send > 0 && !qList.some(x => x.id === 'yuan-tax-envoy')
-      ? S.local.send
-      : 0;
+  const hasQuotaChoice = qList.some(
+    x => x.id === 'yuan-tax-envoy' || x.id === 'yuan-tax-1351' || x.id === 'autumn-levy-1352' || x.id === 'pre-climax-offer',
+  );
+  const hasRebelChoice = qList.some(
+    x => x.id === 'rebel-grain-ask' || x.id === 'autumn-levy-1352' || x.id === 'pre-climax-offer',
+  );
+  const legacyQuota = !ds.quotaDone && S.local.send > 0 && !hasQuotaChoice ? S.local.send : 0;
   const legacyRebel =
-    S.year >= 1352 && !ds.rebelDone && !S.local.sentR && S.local.sendR > 0 && !qList.some(x => x.id === 'rebel-grain-ask')
+    S.year >= 1352 && !ds.rebelDone && !S.local.sentR && S.local.sendR > 0 && !hasRebelChoice
       ? S.local.sendR
       : 0;
   const plannedQuota = S.q < 3 && !S.local.sentQuota ? legacyQuota + legacyRebel : 0;
@@ -218,12 +281,18 @@ export function forecast(S) {
   let storeAfter = z.store;
   const ds = S.local.dutyState || {};
   const qList = S.local.choiceQueue || [];
+  const hasQuotaChoice = qList.some(
+    x => x.id === 'yuan-tax-envoy' || x.id === 'yuan-tax-1351' || x.id === 'autumn-levy-1352' || x.id === 'pre-climax-offer',
+  );
+  const hasRebelChoice = qList.some(
+    x => x.id === 'rebel-grain-ask' || x.id === 'autumn-levy-1352' || x.id === 'pre-climax-offer',
+  );
   if (S.q === 2) {
-    if (!ds.quotaDone && S.local.send > 0 && !qList.some(x => x.id === 'yuan-tax-envoy')) {
+    if (!ds.quotaDone && S.local.send > 0 && !hasQuotaChoice) {
       const sentQuota = R(Math.min(S.local.send, storeAfter));
       storeAfter -= sentQuota;
     }
-    if (S.year >= 1352 && !ds.rebelDone && S.local.sendR > 0 && !qList.some(x => x.id === 'rebel-grain-ask')) {
+    if (S.year >= 1352 && !ds.rebelDone && S.local.sendR > 0 && !hasRebelChoice) {
       const sentRebel = R(Math.min(S.local.sendR, storeAfter));
       storeAfter -= sentRebel;
     }
@@ -246,7 +315,7 @@ export function forecast(S) {
       civAtFire = Math.max(0, civAtFire - d - f);
     }
     const peopleAtFire = civAtFire + S.home.men;
-    fireUse = Math.min(S.home.wood + w.wood, peopleAtFire * C.firewood);
+    fireUse = Math.min(S.home.wood + w.wood, peopleAtFire * C.firewood * activeFirewoodMult(S));
   }
   const woodDelta = w.wood - fireUse;
 
@@ -418,6 +487,7 @@ export function recruit(S, n) {
   const e = payOrder(S);
   if (e) return e;
   S.home.men += n;
+  syncUnitsToMen(S);
   S.home.civ -= n;
   S.home.hands -= n;
   S.home.vet = (S.home.vet * (S.home.men - n)) / S.home.men;
@@ -509,6 +579,7 @@ export function hire(S, n) {
   const oldMen = S.home.men;
   S.home.silver -= count * FORT.hire;
   S.home.men += count;
+  syncUnitsToMen(S);
   S.home.arms += count;
   // ทหารแตกทัพมีพื้นฐานการฝึก 0.5 เฉลี่ยรวมเข้าหน่วยเดิม (ไม่สืบทอด vet=2 ฟรี)
   S.home.vet = (S.home.vet * oldMen + 0.5 * count) / Math.max(1, S.home.men);
@@ -634,7 +705,7 @@ export function resolveSeasonEconomy(S) {
       const cov = canalCoverage(S);
       const uncovered = Math.max(0, worked - cov);
       const covered = Math.min(worked, cov);
-      const seasonalFactor = (1 - C.seed) * C.yieldScale * C.seasonHarvestShare[1] * heartYieldMult(S);
+      const seasonalFactor = (1 - C.seed) * C.yieldScale * C.seasonHarvestShare[1] * heartYieldMult(S) * activeLocustMult(S);
       if (uncovered <= 0) {
         rep.saved = R(worked * seasonalFactor * (1 - C.dry));
         addLog(S, 'dry-safe', { lost: rep.saved });
@@ -732,7 +803,7 @@ export function resolveSeasonEconomy(S) {
   const thin = z.out.reduce((acc, m) => acc + m.thin, 0);
   if (thin > 0.1) {
     const d = Math.min(S.home.men, R(S.home.men * thin * 0.12));
-    S.home.men -= d;
+    deductUnitsProportional(S, d);
     // ทหารวางหอกกลับทำนา อาวุธยังคงเก็บอยู่ในคลัง (ไม่ทำลายทิ้ง)
     S.home.civ += d;
     S.home.hands += d;
@@ -741,7 +812,7 @@ export function resolveSeasonEconomy(S) {
   }
 
   if (S.q === 3) {
-    const want = people(S) * C.firewood;
+    const want = people(S) * C.firewood * activeFirewoodMult(S);
     const miss = Math.max(0, want - S.home.wood);
     S.home.wood = Math.max(0, S.home.wood - want);
     rep.fire = R(want);
@@ -782,7 +853,7 @@ export function resolvePostFoodEconomy(S, rep) {
   S.home.silver += vSilver - wage;
   if (S.home.silver < 0) {
     const d = Math.min(S.home.men, R((-S.home.silver / FORT.wage) * 0.5));
-    S.home.men -= d;
+    deductUnitsProportional(S, d);
     // ทหารกลับทำนาเมื่อขาดค่าจ้าง อาวุธยังคงอยู่ในคลัง
     S.home.civ += d;
     S.home.hands += d;

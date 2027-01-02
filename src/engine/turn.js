@@ -15,11 +15,14 @@ import {
   buildSeasonalBattles,
   createTwoEnvoysCrisis,
   resolveTwoEnvoys,
+  resolveTwoEnvoysChoice,
   settleBattle,
   startBattleEngine,
 } from './battle.js';
 import { getDueRumors, triggerSeasonEvent } from './events.js';
+import { enqueueSeasonIncidents } from './incidents.js';
 import { enqueueSeasonChoices, resolveRemainingMandatoryChoices } from './choices.js';
+import { claimCompletedMissions } from './missions.js';
 import {
   checkFirstOfficer,
   recordArmyHungry,
@@ -110,9 +113,18 @@ export function startSeason(S, opts = {}) {
   if (S.world.modifiers.ricePriceUntil >= 0 && t > S.world.modifiers.ricePriceUntil) {
     S.world.modifiers.ricePriceMult = 1;
   }
+  if (S.world.modifiers.firewoodMultUntil >= 0 && t > S.world.modifiers.firewoodMultUntil) {
+    S.world.modifiers.firewoodMult = 1;
+  }
+  if (S.world.modifiers.locustMultUntil >= 0 && t > S.world.modifiers.locustMultUntil) {
+    S.world.modifiers.locustMult = 1;
+  }
 
-  // 3. อีเวนท์ใหญ่ จังหวะที่ 2 (เกิดจริง) — เกิดก่อนวิกฤตเสมอ
+  // 3. อีเวนท์ใหญ่ จังหวะที่ 2 (เกิดจริง) — เกิดก่อน Incident และ Story Dilemma เสมอ
   const eventResult = triggerSeasonEvent(S, opts.eventsData || null);
+
+  // 3.5 Local Incidents (เสาหลักที่ 1 ของ Total War Event System)
+  const incidents = enqueueSeasonIncidents(S);
 
   // 4. วิกฤตและเรื่องประจำฤดู
   if (S.q === 1) {
@@ -134,7 +146,7 @@ export function startSeason(S, opts = {}) {
     S.local.sendR = 0;
   }
 
-  // 4.5 อีเวนท์ทางเลือก (Choice Events) — แทนที่สไลเดอร์เก่าทั้งหมดเมื่ออยู่ในโหมด Choice
+  // 4.5 Story Dilemmas (เสาหลักที่ 2 — แทนที่สไลเดอร์เก่าทั้งหมดเมื่ออยู่ในโหมด Choice)
   if (!legacySliders) {
     enqueueSeasonChoices(S);
   }
@@ -146,6 +158,7 @@ export function startSeason(S, opts = {}) {
     phase: S.turnPhase,
     eventModal: S.events.activeModal,
     eventResult,
+    incidents,
     crisis: S.crisis,
     choiceQueue: S.local.choiceQueue || [],
     newOfficer,
@@ -297,11 +310,15 @@ export function resumeEndSeason(S, opts = {}) {
 }
 
 // ลงตราใบสั่งทูตสองฝ่าย -> เรียกทหารเฝ้าหมู่บ้านกลับ -> เปิดศึกใหญ่ที่ rampart
+// รองรับทั้งโหมด Choice (optionId string หรือ { optionId }) และโหมด Legacy Sliders สำหรับ parity bot
 export function submitTwoEnvoys(S, offers = {}, opts = {}) {
   if (S.turnPhase !== 'two-envoys' || S.crisis?.on !== 'two-envoys') {
     throw new Error('Not currently in two-envoys phase');
   }
-  const { evaluation, spec } = resolveTwoEnvoys(S, offers, opts.warEngine);
+  const choiceId = typeof offers === 'string' ? offers : offers?.optionId || null;
+  const { evaluation, spec } = choiceId
+    ? resolveTwoEnvoysChoice(S, choiceId, opts.warEngine)
+    : resolveTwoEnvoys(S, offers, opts.warEngine);
   S.turnPhase = 'close-battle';
   S.activeBattle = startBattleEngine(S, spec, opts.warEngine, {
     disableGen: opts.disableGen,
@@ -313,7 +330,7 @@ export function submitTwoEnvoys(S, offers = {}, opts = {}) {
   };
 }
 
-// ---------- ขั้นที่ 15: อัปเดตนายทัพ แนวทางตัวละคร ตรวจล่ม และเตรียมม้วนสรุปสิ้นฤดู ----------
+// ---------- ขั้นที่ 15: อัปเดตนายทัพ ภารกิจ แนวทางตัวละคร ตรวจล่ม และเตรียมม้วนสรุปสิ้นฤดู ----------
 export function finishSeasonReport(S, opts = {}) {
   const rep = S.lastReport || { y: S.year, q: S.q, built: [], battles: [], events: [] };
   S.lastReport = rep;
@@ -322,6 +339,15 @@ export function finishSeasonReport(S, opts = {}) {
   const officerAct = S.year >= 1354 ? 2 : S.act;
   const officerEvents = stepOfficersSeason(S, { act: officerAct });
   rep.officerEvents = officerEvents;
+
+  // มอบรางวัลภารกิจที่สำเร็จอัตโนมัติ (idempotent)
+  rep.claimedMissions = claimCompletedMissions(S);
+
+  // รวมข่าวแผ่นดินจากทางหลวง (World Dispatches ที่ถูกย่อลงจาก Modal ตาม minModalTier)
+  rep.worldDispatches = Array.isArray(S.local.pendingWorldDispatches)
+    ? [...S.local.pendingWorldDispatches]
+    : [];
+  S.local.pendingWorldDispatches = [];
 
   updatePlayerPath(S);
 
@@ -368,7 +394,7 @@ export function advanceToNextSeason(S, opts = {}) {
   };
 }
 
-// เดินหน้าจากหมุดหมายปลายปี ค.ศ. 1353 เข้าสู่ปี ค.ศ. 1354+ แบบ Sandbox ไร้รอยต่อ
+// เดินหน้าจากหมุดหมายปลายปี ค.ศ. 1353 เข้าสู่ปี ค.ศ. 1354+ (เก็บไว้ใต้เอนจินสำหรับอัปเดตบทต่อไป)
 export function continueIntoSandbox(S, opts = {}) {
   if (S.stats.over) return { ok: false, error: 'ฐานล่มสลายแล้ว' };
   S.sandbox ||= { milestone1353Shown: false, continued: false };
@@ -401,8 +427,13 @@ export function titles(S) {
   if (S.stats.joinedPeaceful >= 3 && S.stats.tookByForce === 0) t.push('shield');
   if (S.stats.tookByForce >= 2) t.push('taker');
   if (S.stats.usedTwoBooks) t.push('two-books');
-  if (S.tier >= 2 && S.stats.closeSide === 'yuan' && S.factions.yuan.affinity >= 60) t.push('loyal-fort');
-  if (S.tier >= 2 && S.stats.closeSide === 'rebel' && S.local.rebelAffinity >= 60) t.push('red-fort');
+  if (S.tier >= 2 && S.stats.closeSide === 'yuan' && S.factions.yuan.affinity >= 60) {
+    t.push('loyal-fort');
+  } else if (S.tier >= 2 && S.stats.closeSide === 'rebel' && S.local.rebelAffinity >= 60) {
+    t.push('red-fort');
+  } else if (S.tier >= 2 && S.stats.closeWin && !S.diplomacy?.lord) {
+    t.push('independent-fort');
+  }
   if (S.stats.unpaid > 0) t.push('empty-barracks');
   if (S.stats.given >= 250) t.push('granary-opener');
   if (S.stats.highTaxUsed) t.push('bloodsucker');

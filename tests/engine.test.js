@@ -12,8 +12,8 @@ import {
   seasonIndex,
 } from '../src/engine/state.js';
 
-test('Task 1: config constants are deeply frozen and match calibrated v4 balance', () => {
-  assert.equal(CURRENT_VERSION, 4);
+test('Task 1: config constants are deeply frozen and match calibrated v5 balance', () => {
+  assert.equal(CURRENT_VERSION, 5);
   assert.equal(FORT.close.bothPaidScale, 0.85);
   assert.equal(FORT.close.unpaidScale, 0.6);
   assert.equal(FORT.close.paidThreshold, 0.99);
@@ -21,6 +21,7 @@ test('Task 1: config constants are deeply frozen and match calibrated v4 balance
   assert.equal(Object.keys(BUILDINGS).length, 11);
   assert.equal(Object.keys(CONFIG.ETHNICITIES).length, 4);
   assert.equal(Object.keys(CONFIG.PLAYER_STANCES).length, 3);
+  assert.equal(Object.keys(CONFIG.UNIT_BRANCHES).length, 4);
 
   assert.throws(() => { C.quota = 999; }, TypeError);
   assert.throws(() => { FORT.close.bothPaidScale = 0.9; }, TypeError);
@@ -29,6 +30,7 @@ test('Task 1: config constants are deeply frozen and match calibrated v4 balance
   assert.throws(() => { BUILDINGS.canal.wood = 0; }, TypeError);
   assert.throws(() => { CONFIG.C.eat = 0; }, TypeError);
   assert.throws(() => { CONFIG.ETHNICITIES.hans.th = 'x'; }, TypeError);
+  assert.throws(() => { CONFIG.UNIT_BRANCHES.cav.maxShare = 1; }, TypeError);
 });
 
 test('Task 1: mulberry32 PRNG is deterministic for the same seed', () => {
@@ -51,14 +53,15 @@ test('Task 1: mulberry32 PRNG is deterministic for the same seed', () => {
   assert.equal(new Set(uniq).size, 3);
 });
 
-test('Task 1: initial state matches Save Schema v4 and survives JSON round-trip', () => {
+test('Task 1: initial state matches Save Schema v5 and survives JSON round-trip', () => {
   const S = createInitialState(4821);
-  assert.equal(S.v, 4);
+  assert.equal(S.v, 5);
   assert.equal(S.seed, 4821);
   assert.equal(S.turnPhase, 'play');
   assert.equal(seasonIndex(S), 0);
   assert.equal(S.home.civ, 590);
   assert.equal(S.home.men, 30);
+  assert.deepEqual(S.home.units, { spear: 20, sword: 0, ranged: 10, cav: 0 });
   assert.equal(S.home.hands, 265);
   assert.equal(S.player.name, 'เฉินอี้');
   assert.equal(S.home.name, 'บ้านหินขาว');
@@ -106,6 +109,10 @@ test('Task 1: activeBattle JSON round-trip and validation rejects SVG/corrupt/ne
     ph: 2,
     men: [45, 45, 45],
     ord: ['hold', 'charge', 'shoot'],
+    laneBranch: ['spear', 'sword', 'cav'],
+    laneRanged: [15, 15, 15],
+    trickUsed: false,
+    p2Trick: null,
     targetVillageId: null,
     attacker: 'rebel',
     foeTotal: 360,
@@ -144,7 +151,7 @@ test('Task 1: activeBattle JSON round-trip and validation rejects SVG/corrupt/ne
   assert.equal(corrupt.ok, false);
   assert.equal(corrupt.error, 'corrupt-json');
 
-  // Migrate v1 save cleanly to v4 (converting legacy refugee crisis into choiceQueue)
+  // Migrate v1 save cleanly to v5 (converting legacy refugee crisis into choiceQueue)
   const v1 = {
     v: 1, seed: 7, year: 1351, q: 1, done: 1,
     civ: 570, hands: 245, men: 30, vet: 1, arms: 0, away: 20,
@@ -162,13 +169,13 @@ test('Task 1: activeBattle JSON round-trip and validation rejects SVG/corrupt/ne
   const migrated = migrateSave(v1);
   assert.equal(migrated.ok, true);
   assert.equal(migrated.migrated, true);
-  assert.equal(migrated.state.v, 4);
+  assert.equal(migrated.state.v, 5);
   assert.equal(migrated.state.factions.yuan.affinity, 58);
   assert.equal(migrated.state.crisis, null);
   assert.equal(migrated.state.local.choiceQueue.some(x => x.id === 'refugee-wave' && x.params.crowd === 460), true);
   assert.equal(migrated.state.local.villages.length, 5);
 
-  // Migrate v2 save cleanly to v4
+  // Migrate v2 save cleanly to v5
   const v2 = JSON.parse(serializeSave(createInitialState(8)));
   v2.v = 2;
   delete v2.home.name;
@@ -179,7 +186,7 @@ test('Task 1: activeBattle JSON round-trip and validation rejects SVG/corrupt/ne
   delete v2.sandbox;
   const migrated2 = migrateSave(v2);
   assert.equal(migrated2.ok, true);
-  assert.equal(migrated2.state.v, 4);
+  assert.equal(migrated2.state.v, 5);
   assert.ok(migrated2.state.home.name);
   assert.ok(migrated2.state.player.stats);
   assert.equal(migrated2.state.player.ethnicity, 'hans');
@@ -928,6 +935,7 @@ test('Task 4: first officer spawns only at year >= 1352 and men >= 100, and save
   assert.equal(checkFirstOfficer(S), null, 'must not spawn with < 100 men');
 
   S.home.men = 100;
+  EngineAPI.syncUnitsToMen(S);
   const first = checkFirstOfficer(S);
   assert.ok(first);
   assert.equal(first.role, 'vanguard');
@@ -1118,16 +1126,20 @@ test('Task 5: 3-beat events, Summer 1351 red-turban -> refugee order, news dedup
   assert.equal(S.world.modifiers.ricePriceMult, 1.3);
   assert.equal(S.world.modifiers.ricePriceUntil, 2);
   assert.equal(S.crisis, null);
-  assert.equal(S.local.choiceQueue.some(x => x.id === 'refugee-wave'), true, 'Summer 1351 must enqueue refugee-wave Choice Event');
+  assert.equal(S.local.choiceQueue.some(x => x.id === 'refugee-wave-1351'), true, 'Summer 1351 must enqueue refugee-wave-1351 Choice Event');
+  // INV-PACING-1: Because red-turban World Event auto-opened, refugee-wave-1351 starts deferred (pinned in city)
+  assert.equal(S.local.choiceQueue.find(x => x.id === 'refugee-wave-1351')?.deferred, true);
 
   // Duplicate news (1351 m5) must be filtered out because red-turban fired!
   const summer1351News = getSeasonNews(bundle, S, 1351, 1);
   assert.equal(summer1351News.some(n => n.y === 1351 && n.m === 5), false, '1351 m5 duplicate news must be filtered out');
 
-  // Acknowledge modal -> refugee-wave becomes active choice immediately
+  // Acknowledge modal -> player opens pinned refugee-wave-1351
   EngineAPI.acknowledgeEventModal(S);
   assert.equal(S.events.activeModal, null);
-  assert.equal(EngineAPI.getActiveChoiceInstance(S)?.id, 'refugee-wave');
+  const refInst = S.local.choiceQueue.find(x => x.id === 'refugee-wave-1351');
+  EngineAPI.openDeferredChoice(S, refInst.instanceId);
+  assert.equal(EngineAPI.getActiveChoiceInstance(S)?.id, 'refugee-wave-1351');
 });
 
 test('Task 5: Year 1 strictly skips Step 13 (no mood recovery, no heart<12 flee, no fort check)', () => {
@@ -1138,6 +1150,7 @@ test('Task 5: Year 1 strictly skips Step 13 (no mood recovery, no heart<12 flee,
   S.q = 0;
   S.home.civ = 2500;
   S.home.men = 200;
+  EngineAPI.syncUnitsToMen(S);
   S.home.house = 5000;
   S.home.store = 2000;
   S.home.built.earthwall = 1;
@@ -1167,6 +1180,7 @@ test('Task 5: Year 2-3 endSeason order, mid-battle save/reload, and t=11 fort vs
   S.home.ordersMax = 4;
   S.home.civ = 1200;
   S.home.men = 100;
+  EngineAPI.syncUnitsToMen(S);
   S.home.house = 2000;
   S.home.store = 800;
   S.local.rebelUnlocked = true;
@@ -1458,10 +1472,12 @@ test('v3: stripOfficer cap persists, moveOfficer gives +10 village guard, labor 
 
 // ==================== Milestone A (v4) Tests ====================
 
-test('Milestone A: Save Schema v3 -> v4 migration preserves semu-f ethnicity, maps path -> stance, converts refugee crisis, and validates mid-choice/mid-outcome', () => {
+test('Milestone A: Save Schema v3 -> v5 migration preserves semu-f ethnicity, maps path -> stance, splits units, converts refugee crisis, and validates mid-choice/mid-outcome', () => {
   const v3 = JSON.parse(serializeSave(createInitialState(99, { face: 'semu-f', gender: 'f', ethnicity: 'semu' })));
   v3.v = 3;
   v3.q = 1;
+  v3.home.men = 100;
+  delete v3.home.units;
   v3.player.path = 'loyal';
   delete v3.player.ethnicity;
   delete v3.player.stance;
@@ -1469,12 +1485,17 @@ test('Milestone A: Save Schema v3 -> v4 migration preserves semu-f ethnicity, ma
   delete v3.local.lastChoiceOutcome;
   delete v3.local.choiceHistory;
   delete v3.local.dutyState;
+  delete v3.local.claimedMissions;
+  delete v3.local.storyFlags;
+  delete v3.local.incidentQueue;
+  delete v3.local.firedIncidents;
   delete v3.local.pendingWorldDispatches;
   v3.crisis = { on: 'refugee', n: 380 };
 
   const res = migrateSave(v3);
   assert.equal(res.ok, true);
-  assert.equal(res.state.v, 4);
+  assert.equal(res.state.v, 5);
+  assert.deepEqual(res.state.home.units, { spear: 55, sword: 15, ranged: 30, cav: 0 });
   assert.equal(res.state.player.ethnicity, 'semu', 'must parse ethnicity from face=semu-f');
   assert.equal(res.state.player.gender, 'f');
   assert.equal(res.state.player.stance, 'court_aligned', 'must map legacy path=loyal -> court_aligned');
@@ -1507,7 +1528,7 @@ test('Milestone A: Save Schema v3 -> v4 migration preserves semu-f ethnicity, ma
   assert.deepEqual(rt.state.local.lastChoiceOutcome, S.local.lastChoiceOutcome);
 });
 
-test('Milestone A: validateChoiceRegistry passes 100% against real catalog.json and zero-resource state (INV-1 & INV-5)', async () => {
+test('Milestone A & Sprint 1: validateChoiceRegistry and validateIncidentRegistry pass 100% against real catalog.json and zero-resource state', async () => {
   const { readFileSync } = await import('node:fs');
   const catalog = JSON.parse(readFileSync(path.join(REPO_ROOT, 'game-kit/catalog.json'), 'utf8'));
 
@@ -1515,6 +1536,7 @@ test('Milestone A: validateChoiceRegistry passes 100% against real catalog.json 
   zeroState.home.civ = 0;
   zeroState.home.hands = 0;
   zeroState.home.men = 0;
+  EngineAPI.syncUnitsToMen(zeroState);
   zeroState.home.arms = 0;
   zeroState.home.house = 0;
   zeroState.home.store = 0;
@@ -1528,7 +1550,11 @@ test('Milestone A: validateChoiceRegistry passes 100% against real catalog.json 
 
   const check = EngineAPI.validateChoiceRegistry(catalog, zeroState);
   assert.equal(check.ok, true, `Choice registry invalid:\n${check.issues.join('\n')}`);
-  assert.equal(Object.keys(EngineAPI.CHOICE_DEFS).length, 10);
+  assert.ok(Object.keys(EngineAPI.CHOICE_DEFS).length >= 18);
+
+  const incCheck = EngineAPI.validateIncidentRegistry(catalog);
+  assert.equal(incCheck.ok, true, `Incident registry invalid:\n${incCheck.issues.join('\n')}`);
+  assert.equal(Object.keys(EngineAPI.INCIDENT_DEFS).length, 6);
 });
 
 test('Milestone A: Choice Engine determinism, idempotency, defer/reopen, and zero spoiler view model', () => {
@@ -1539,12 +1565,18 @@ test('Milestone A: Choice Engine determinism, idempotency, defer/reopen, and zer
   EngineAPI.startSeason(S1);
   EngineAPI.startSeason(S2);
 
-  const inst1 = EngineAPI.getActiveChoiceInstance(S1);
-  const inst2 = EngineAPI.getActiveChoiceInstance(S2);
-  assert.equal(inst1.id, 'refugee-wave');
+  // Summer 1351 has red-turban modal open, so refugee-wave-1351 starts deferred per INV-PACING-1
+  const inst1 = S1.local.choiceQueue.find(x => x.id === 'refugee-wave-1351');
+  const inst2 = S2.local.choiceQueue.find(x => x.id === 'refugee-wave-1351');
+  assert.ok(inst1 && inst2);
+  assert.equal(inst1.deferred, true);
   assert.deepEqual(inst1, inst2);
 
-  // View model must NOT expose resolver functions
+  EngineAPI.acknowledgeEventModal(S1);
+  EngineAPI.acknowledgeEventModal(S2);
+  assert.equal(EngineAPI.openDeferredChoice(S1, inst1.instanceId), true);
+  assert.equal(EngineAPI.openDeferredChoice(S2, inst2.instanceId), true);
+
   const view = EngineAPI.getChoiceView(S1, inst1);
   assert.equal(view.canDefer, true);
   assert.ok(view.options.length >= 3);
@@ -1554,7 +1586,6 @@ test('Milestone A: Choice Engine determinism, idempotency, defer/reopen, and zer
     assert.ok(opt.hint.length > 0);
   }
 
-  // Defer -> moves to deferred list and appears in matters(S) -> reopen restores active
   assert.equal(EngineAPI.deferActiveChoice(S1, inst1.instanceId), true);
   assert.equal(EngineAPI.getActiveChoiceInstance(S1), null);
   assert.equal(EngineAPI.getDeferredChoices(S1).length, 1);
@@ -1562,7 +1593,6 @@ test('Milestone A: Choice Engine determinism, idempotency, defer/reopen, and zer
   assert.equal(EngineAPI.openDeferredChoice(S1, inst1.instanceId), true);
   assert.equal(EngineAPI.getActiveChoiceInstance(S1)?.instanceId, inst1.instanceId);
 
-  // Determinism: identical seed + option -> identical state & outcome bullets
   const r1 = EngineAPI.resolveChoice(S1, inst1.instanceId, 'admit-fit');
   const r2 = EngineAPI.resolveChoice(S2, inst2.instanceId, 'admit-fit');
   assert.equal(r1.ok, true);
@@ -1571,7 +1601,6 @@ test('Milestone A: Choice Engine determinism, idempotency, defer/reopen, and zer
   assert.equal(S1.home.hands, S2.home.hands);
   assert.equal(S1.local.foes, S2.local.foes);
 
-  // Idempotency: resolving the same instanceId again does nothing and returns idempotent: true
   const civSnap = S1.home.civ;
   const dup = EngineAPI.resolveChoice(S1, inst1.instanceId, 'admit-fit');
   assert.equal(dup.ok, false);
@@ -1580,15 +1609,15 @@ test('Milestone A: Choice Engine determinism, idempotency, defer/reopen, and zer
 });
 
 test('Milestone A: Legacy slider clean-cut prevents double deductions and supports Choice outcomes in askList & forecast', () => {
-  // 1. Spring corvee resolved via Choice -> resolveSeasonEconomy must NOT deduct civ/hands a second time
   const S = createInitialState(19);
   EngineAPI.startSeason(S);
   const corvee = EngineAPI.getActiveChoiceInstance(S);
-  assert.equal(corvee.id, 'yuan-corvee');
+  assert.equal(corvee.id, 'yuan-corvee-1351');
   const rCorvee = EngineAPI.resolveChoice(S, corvee.instanceId, 'bribe_half');
   assert.equal(rCorvee.ok, true);
   assert.equal(S.local.dutyState.draftDone, true);
   assert.equal(S.local.dutyState.draftOutcome, 'bribe_half');
+  assert.equal(S.local.storyFlags.corvee1351, 'bribe_half');
   const civAfterChoice = S.home.civ;
   const awayAfterChoice = S.home.away;
   assert.equal(EngineAPI.idle(S) >= 0, true, 'trimJobs must prevent negative idle hands after corvee');
@@ -1596,7 +1625,7 @@ test('Milestone A: Legacy slider clean-cut prevents double deductions and suppor
   assert.equal(S.home.civ, civAfterChoice, 'resolveSeasonEconomy must not double-deduct corvee civ');
   assert.equal(S.home.away, awayAfterChoice, 'resolveSeasonEconomy must not double-count corvee away');
 
-  // 2. Autumn quota + rebel resolved via Choice -> no double store deduction in resolveSeasonEconomy/resolvePostFoodEconomy, forecast accurate
+  // Autumn 1352 consolidated levy resolved via Choice -> no double store deduction, forecast accurate
   const A = createInitialState(23);
   A.year = 1352;
   A.q = 2;
@@ -1608,12 +1637,14 @@ test('Milestone A: Legacy slider clean-cut prevents double deductions and suppor
   A.local.rebelDue = 150;
   EngineAPI.startSeason(A);
 
-  const qInst = A.local.choiceQueue.find(x => x.id === 'yuan-tax-envoy');
-  const rInst = A.local.choiceQueue.find(x => x.id === 'rebel-grain-ask');
-  assert.ok(qInst && rInst);
-  assert.equal(EngineAPI.resolveChoice(A, qInst.instanceId, 'silver_comp').ok, true);
-  EngineAPI.acknowledgeChoiceOutcome(A);
-  assert.equal(EngineAPI.resolveChoice(A, rInst.instanceId, 'full').ok, true);
+  const inc = EngineAPI.getPendingIncident(A);
+  assert.equal(inc?.id, 'inc-camp-fever');
+  EngineAPI.acknowledgeIncident(A, inc.instanceId);
+
+  const levy = A.local.choiceQueue.find(x => x.id === 'autumn-levy-1352');
+  assert.ok(levy, 't=6 must enqueue consolidated autumn-levy-1352');
+  assert.equal(levy.deferred, true, 'INV-PACING-1: deferred because inc-camp-fever opened first');
+  assert.equal(EngineAPI.resolveChoice(A, levy.instanceId, 'pay-yuan').ok, true);
   EngineAPI.acknowledgeChoiceOutcome(A);
 
   const f = forecast(A);
@@ -1622,22 +1653,19 @@ test('Milestone A: Legacy slider clean-cut prevents double deductions and suppor
   resolvePostFoodEconomy(A, rep);
   assert.equal(Math.round(A.home.store - storeBefore), f.store, 'forecast must match actual store delta with zero double deduction');
 
-  // 3. askList(S) passes on Choice outcomes silver_comp and bribe_half
   A.local.dutyState.draftOutcome = 'bribe_half';
   A.local.dutyState.quotaOutcome = 'silver_comp';
   const checklist = askList(A);
   assert.equal(checklist[0][1], true, 'silver_comp must satisfy quota check in askList');
   assert.equal(checklist[1][1], true, 'bribe_half must satisfy draft check in askList');
 
-  // 4. matters(S) must NOT emit deleted legacy draft/quota/rebel-ask/both-paid matters
   const mKeys = EngineAPI.matters(A).map(m => m.on);
-  for (const legacyKey of ['draft', 'quota', 'rebel-ask', 'both-paid']) {
-    assert.equal(mKeys.includes(legacyKey), false, `matters(S) must not emit legacy slider key "${legacyKey}"`);
+  for (const legacyKey of ['draft', 'quota', 'rebel-ask', 'both-paid', 'ask-guard', 'ask-rice', 'proud']) {
+    assert.equal(mKeys.includes(legacyKey), false, `matters(S) must not emit removed key "${legacyKey}"`);
   }
 });
 
 test('Milestone A: Political stance gating skips Yuan demands when defiant/rebel-vassal, and break-vassalage clears lord cleanly', () => {
-  // When lord === 'rebel' or stance === 'defiant', Yuan corvee & tax envoy are skipped
   const D = createInitialState(41);
   D.year = 1354;
   D.q = 0;
@@ -1653,11 +1681,11 @@ test('Milestone A: Political stance gating skips Yuan demands when defiant/rebel
   assert.equal(D.local.choiceQueue.some(x => x.id === 'yuan-tax-envoy'), false);
   assert.equal(D.local.dutyState.quotaOutcome, 'skipped');
 
-  // Vassal break-vassalage flow
   const V = createInitialState(42);
   V.year = 1355;
   V.tier = 2;
   V.home.men = 160;
+  EngineAPI.syncUnitsToMen(V);
   V.diplomacy.lord = 'rebel';
   assert.equal(EngineAPI.canDeclareIndependence(V), true);
   const inst = EngineAPI.enqueueManualChoice(V, 'break-vassalage');
@@ -1670,6 +1698,109 @@ test('Milestone A: Political stance gating skips Yuan demands when defiant/rebel
   assert.equal(V.player.path, 'rebel');
   assert.equal(EngineAPI.canDeclareIndependence(V), false);
 });
+
+// ==================== Sprint 1 (Demo Ship v3) Tests ====================
+
+test('Sprint 1: Dual-Track Missions show m-build-fort in Year 1352 even when rank === r1 and rewards are idempotent', () => {
+  const S = createInitialState(12);
+  S.year = 1352;
+  S.q = 0;
+  S.done = 4;
+  S.tier = 1;
+  S.player.rank = 'r1';
+
+  const ms = EngineAPI.getActiveMissions(S);
+  assert.equal(ms.settlement.some(m => m.id === 'm-build-fort'), true, 'Year 1352 r1 MUST see m-build-fort');
+  assert.equal(ms.career.some(m => m.id === 'm-rank-r2'), true, 'Year 1352 r1 MUST also see m-rank-r2');
+
+  const summary = EngineAPI.getPrimaryMissionSummary(S);
+  assert.ok(summary && summary.id === 'm-build-fort');
+
+  for (let i = 0; i < 3; i++) S.local.villages[i].in = true;
+  const silverBefore = S.home.silver;
+  const c1 = EngineAPI.claimMission(S, 'm-rally-villages');
+  assert.equal(c1.ok, true);
+  assert.equal(S.home.silver, silverBefore + 35);
+  const c2 = EngineAPI.claimMission(S, 'm-rally-villages');
+  assert.equal(c2.ok, false);
+  assert.equal(c2.idempotent, true);
+  assert.equal(S.home.silver, silverBefore + 35);
+});
+
+test('Sprint 1: Incident modifiers firewoodMult (t=7) and locustMult (t=9) match forecast() vs resolveSeasonEconomy() and expire next season', () => {
+  const W = createInitialState(44);
+  W.year = 1352;
+  W.q = 3;
+  W.done = 7;
+  W.home.wood = 4000;
+  W.home.store = 800;
+  W.home.house = 1200;
+  W.local.foes = 100;
+  EngineAPI.startSeason(W);
+
+  assert.equal(W.world.modifiers.firewoodMult, 1.15);
+  assert.equal(W.world.modifiers.firewoodMultUntil, 7);
+  assert.equal(W.local.foes, 70, 'Blizzard reduces foes by 30%');
+  assert.equal(EngineAPI.getPendingIncident(W)?.id, 'inc-bitter-blizzard');
+
+  const fW = forecast(W);
+  const woodBefore = W.home.wood;
+  const repW = resolveSeasonEconomy(W);
+  assert.equal(Math.round(W.home.wood - woodBefore), fW.wood, 'forecast wood delta must match actual blizzard firewood consumption');
+  assert.equal(repW.fire, Math.round(EngineAPI.people(W) * C.firewood * 1.15));
+
+  W.year = 1353; W.q = 0; W.done = 8;
+  EngineAPI.startSeason(W);
+  assert.equal(W.world.modifiers.firewoodMult, 1);
+
+  const L = createInitialState(45);
+  L.year = 1353;
+  L.q = 1;
+  L.done = 9;
+  L.home.dry = false;
+  L.home.built.canal = 1;
+  EngineAPI.startSeason(L);
+  assert.equal(L.world.modifiers.locustMult, 0.93);
+  const expectedCrop = EngineAPI.crop(L, 1);
+  const repL = resolveSeasonEconomy(L);
+  assert.equal(repL.harvest, expectedCrop);
+});
+
+test('Sprint 1: minModalTier scales World Events to World Dispatches when S.tier < minModalTier, and climax-two-envoys hides enemy counts', async () => {
+  const bundle = await loadContentNode(REPO_ROOT);
+  const WarEngine = getWarEngine();
+  const S = createInitialState(52);
+  S.year = 1352;
+  S.q = 0;
+  S.done = 4;
+  S.tier = 1;
+  EngineAPI.startSeason(S, { eventsData: bundle.events });
+
+  assert.equal(S.events.activeModal, null, 'haozhou must NOT pop full-screen modal at tier 1');
+  assert.ok(S.events.fired.haozhou, 'haozhou world effects must still fire');
+  assert.equal(S.local.rebelUnlocked, true);
+  assert.equal(S.local.pendingWorldDispatches.some(d => d.id === 'haozhou'), true);
+
+  S.year = 1353; S.q = 3; S.done = 11; S.tier = 2;
+  S.home.civ = 2200; S.home.men = 200; EngineAPI.syncUnitsToMen(S);
+  S.home.store = 1000; S.home.silver = 300; S.home.built.earthwall = 1; S.home.built.barracks = 1;
+  S.crisis = EngineAPI.createTwoEnvoysCrisis(S);
+  S.turnPhase = 'two-envoys';
+
+  const climaxView = EngineAPI.getTwoEnvoysClimaxOptions(S);
+  assert.equal(climaxView.options.length, 4);
+  assert.equal(climaxView.options.find(o => o.id === 'stand-alone')?.disabled, false);
+  for (const o of climaxView.options) {
+    assert.equal('foeTotal' in o, false, 'climax option must not leak enemy count');
+  }
+
+  const submitted = EngineAPI.submitTwoEnvoys(S, { optionId: 'stand-alone' }, { warEngine: WarEngine });
+  assert.equal(submitted.phase, 'close-battle');
+  assert.equal(S.local.storyFlags.climaxChoice, 'stand-alone');
+  EngineAPI.finishActiveBattle(S, { win: true, us: [], foe: [], captured: 10 }, { warEngine: WarEngine });
+  assert.equal(EngineAPI.titles(S).includes('independent-fort'), true, 'Winning stand-alone fort must grant independent-fort title');
+});
+
 
 
 

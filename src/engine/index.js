@@ -9,6 +9,8 @@ export * from './villages.js';
 export * from './battle.js';
 export * from './officers.js';
 export * from './events.js';
+export * from './incidents.js';
 export * from './choices.js';
+export * from './missions.js';
 export * from './matters.js';
 export * from './turn.js';

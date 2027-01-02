@@ -1,8 +1,8 @@
 // เตรียมกองทัพเข้า War.Engine, คำนวณผลศึกทุกแบบ (ปี 1 และ ปี 2-3), และศึกปิดองก์ 1 (ไม่แตะ DOM/window)
 
 import { C, FACTION_NAMES, FORT, ROLE_BASE_STATS, SEASON_KEYS } from './config.js';
-import { addLog, cut, payOrder, people, R, trimJobs } from './economy.js';
-import { addPlayerXp, maybeGainBattleScar, recordMilestone } from './player.js';
+import { addLog, cut, deductUnitsProportional, payOrder, people, R, syncUnitsToMen, trimJobs } from './economy.js';
+import { addPlayerXp, maybeGainBattleScar, recordMilestone, setPlayerStance } from './player.js';
 import { mulberry32, r01 } from './rng.js';
 import {
   absorbVillage,
@@ -337,7 +337,7 @@ export function resolveTwoEnvoys(S, offers = {}, warEngine = globalThis.War?.Eng
 
   // 1. หักข้าวและทหาร
   S.home.store = Math.max(0, S.home.store - ev.offers.yuanRice - ev.offers.rebelRice);
-  S.home.men = Math.max(0, S.home.men - ev.offers.yuanMen - ev.offers.rebelMen);
+  deductUnitsProportional(S, ev.offers.yuanMen + ev.offers.rebelMen);
   S.home.arms = Math.min(S.home.arms, S.home.men);
 
   // 2. เรียกทหารเฝ้าหมู่บ้านทั้งหมดกลับป้อมก่อนศึกปิดองก์ (ข้อ ข)
@@ -351,6 +351,7 @@ export function resolveTwoEnvoys(S, offers = {}, warEngine = globalThis.War?.Eng
   }
   if (ev.helpMen > 0) {
     S.home.men += ev.helpMen;
+    syncUnitsToMen(S);
     S.home.arms += ev.helpMen;
     S.stats.helped = true;
   }
@@ -383,6 +384,204 @@ export function resolveTwoEnvoys(S, offers = {}, warEngine = globalThis.War?.Eng
   };
 
   return { evaluation: ev, spec };
+}
+
+// 4 ทางเลือกกลยุทธ์สำหรับ climax-two-envoys (ซ่อนยอดทหารศัตรู โชว์เฉพาะต้นทุน + ทิศทางผลกระทบ)
+export function getTwoEnvoysClimaxOptions(S) {
+  const askRice =
+    S.crisis?.on === 'two-envoys' && Number.isFinite(S.crisis.rice)
+      ? S.crisis.rice
+      : R(S.home.store * FORT.close.rice);
+  const askMen =
+    S.crisis?.on === 'two-envoys' && Number.isFinite(S.crisis.men)
+      ? S.crisis.men
+      : R(S.home.men * FORT.close.men);
+  const flags = S.local?.storyFlags || {};
+  const yuanAff = S.factions?.yuan?.affinity ?? 50;
+  const rebelAff = S.local?.rebelAffinity ?? 40;
+  const yuanLikelyHelp = yuanAff >= FORT.close.helpAt || flags.courtPatronage === 'accept-patronage';
+  const rebelLikelyHelp =
+    rebelAff >= FORT.close.helpAt || flags.rebelContact === 'friendly' || flags.rebelShelter === 'shelter';
+  const stallRice = Math.min(Math.floor(S.home.store), R(askRice * 1.4));
+  const stallSilver = 60;
+  const N = x => R(x).toLocaleString('en');
+
+  const canPayOne = S.home.store >= askRice && S.home.men >= askMen + C.minFightMen;
+  const canStall = S.home.store >= stallRice && S.home.silver >= stallSilver;
+
+  return {
+    askRice,
+    askMen,
+    options: [
+      {
+        id: 'side-yuan',
+        label: 'เปิดประตูส่งเสบียงและทหารหนุนราชสำนักหยวน',
+        tone: 'cautious',
+        costText: `ส่งข้าว ${N(askRice)} สือ · ทหาร ${N(askMen)} คน`,
+        hint: yuanLikelyHelp
+          ? 'ฝ่ายหยวนจดจำผลงานของท่านและพร้อมส่งกองหนุนมาช่วยตั้งรับ แต่ฝ่ายผ้าแดงจะยกทัพบุกป้อมทันที'
+          : 'ยืนข้างราชสำนักหยวนเต็มตัว แต่หากความสัมพันธ์ที่ผ่านมาไม่สูงพอ อาจต้องต้านทัพผ้าแดงด้วยกำลังตัวเอง',
+        disabled: !canPayOne,
+        disabledReason: !canPayOne ? 'ข้าวในยุ้งหรือทหารในป้อมไม่พอแบ่งส่ง' : '',
+      },
+      {
+        id: 'pact-rebel',
+        label: 'จับมือฝ่ายโพกผ้าแดง ส่งเสบียงและกำลังร่วมแนวรบ',
+        tone: 'bold',
+        costText: `ส่งข้าว ${N(askRice)} สือ · ทหาร ${N(askMen)} คน`,
+        hint: rebelLikelyHelp
+          ? 'กลุ่มผ้าแดงรับรู้ไมตรีที่ผ่านมาและพร้อมส่งกำลังมาหนุนป้อม แต่ทัพหลวงหยวนจะบุกประชิดกำแพงทันที'
+          : 'ประกาศหันหลังให้ราชสำนักหยวนอย่างเปิดเผย เตรียมรับศึกหนักจากทัพหลวงหน้ากำแพงดิน',
+        disabled: !canPayOne,
+        disabledReason: !canPayOne ? 'ข้าวในยุ้งหรือทหารในป้อมไม่พอแบ่งส่ง' : '',
+      },
+      {
+        id: 'stall-both',
+        label: 'ถ่วงเวลาทั้งสองทูต ส่งบรรณาการและเงินประวิงศึก',
+        tone: 'cautious',
+        costText: `จ่ายข้าว ${N(stallRice)} สือ · เงิน ${N(stallSilver)} ตำลึง`,
+        hint: 'ไม่แบ่งทหารออกจากป้อมและลดแรงกระแทกของทัพที่บุกมาได้บางส่วน แต่ทั้งสองฝ่ายจะระแวงและไม่มีใครส่งคนมาช่วย',
+        disabled: !canStall,
+        disabledReason: !canStall
+          ? `ต้องใช้ข้าว ${N(stallRice)} สือ และเงิน ${N(stallSilver)} ตำลึง`
+          : '',
+      },
+      {
+        id: 'stand-alone',
+        label: 'ปฏิเสธทั้งสองทูต ชักธงอิสระตั้งรับด้วยกำลังตนเอง',
+        tone: 'risk',
+        costText: 'ไม่ส่งข้าวและไม่แบ่งทหาร (รักษาทัพเต็มร้อย)',
+        hint: 'เก็บข้าวและทหารไว้ในกำแพงครบทุกนายเพื่อประกาศศักดิ์ศรีป้อมอิสระ แต่ฝ่ายที่ขุ่นเคืองกว่าจะระดมพลใหญ่เข้าตีเต็มกำลัง',
+        disabled: false,
+        disabledReason: '',
+      },
+    ],
+  };
+}
+
+export function resolveTwoEnvoysChoice(S, optionId, warEngine = globalThis.War?.Engine) {
+  if (!warEngine) throw new Error('War.Engine is not loaded');
+  const view = getTwoEnvoysClimaxOptions(S);
+  const picked = view.options.find(o => o.id === optionId && !o.disabled) || view.options[view.options.length - 1];
+  const askRice = view.askRice;
+  const askMen = view.askMen;
+  const flags = S.local?.storyFlags || {};
+  const yuanAff = S.factions?.yuan?.affinity ?? 50;
+  const rebelAff = S.local?.rebelAffinity ?? 40;
+
+  let mode = 'none';
+  let gaveTo = null;
+  let attacker = yuanAff < rebelAff ? 'yuan' : 'rebel';
+  let scale = 1.22;
+  let helpMen = 0;
+  let helpedBy = null;
+
+  if (picked.id === 'side-yuan') {
+    mode = 'one';
+    gaveTo = 'yuan';
+    attacker = 'rebel';
+    scale = 1.0;
+    S.home.store = Math.max(0, S.home.store - askRice);
+    deductUnitsProportional(S, askMen);
+    S.factions.yuan.affinity = cut(S.factions.yuan.affinity + 10, 0, 100);
+    S.local.rebelAffinity = cut(S.local.rebelAffinity - 15, 0, 100);
+    if (S.player.stance === 'independent') setPlayerStance(S, 'court_aligned');
+    if (yuanAff >= FORT.close.helpAt || flags.courtPatronage === 'accept-patronage') {
+      helpMen = FORT.close.help;
+      helpedBy = 'yuan';
+    }
+  } else if (picked.id === 'pact-rebel') {
+    mode = 'one';
+    gaveTo = 'rebel';
+    attacker = 'yuan';
+    scale = 1.0;
+    S.home.store = Math.max(0, S.home.store - askRice);
+    deductUnitsProportional(S, askMen);
+    S.local.rebelAffinity = cut(S.local.rebelAffinity + 10, 0, 100);
+    S.factions.yuan.affinity = cut(S.factions.yuan.affinity - 15, 0, 100);
+    if (S.player.stance === 'independent') setPlayerStance(S, 'defiant');
+    if (rebelAff >= FORT.close.helpAt || flags.rebelContact === 'friendly' || flags.rebelShelter === 'shelter') {
+      helpMen = FORT.close.help;
+      helpedBy = 'rebel';
+    }
+  } else if (picked.id === 'stall-both') {
+    mode = 'both';
+    gaveTo = null;
+    attacker = yuanAff < rebelAff ? 'yuan' : 'rebel';
+    scale = FORT.close.bothPaidScale;
+    const stallRice = Math.min(Math.floor(S.home.store), R(askRice * 1.4));
+    S.home.store = Math.max(0, S.home.store - stallRice);
+    S.home.silver = Math.max(0, S.home.silver - 60);
+    S.factions.yuan.affinity = Math.min(S.factions.yuan.affinity, FORT.bothCap);
+    S.local.rebelAffinity = Math.min(S.local.rebelAffinity, FORT.bothCap);
+    S.stats.usedTwoBooks = true;
+  } else {
+    // stand-alone: ชักธงอิสระตั้งรับเต็มกำลัง
+    mode = 'none';
+    gaveTo = null;
+    attacker = yuanAff < rebelAff ? 'yuan' : 'rebel';
+    scale = 1.22;
+    S.home.fame = cut(S.home.fame + 6, 0, 100);
+    S.home.heart = cut(S.home.heart + 5, 0, 100);
+  }
+
+  S.local.storyFlags ||= {};
+  S.local.storyFlags.climaxChoice = picked.id;
+
+  // เรียกทหารเฝ้าหมู่บ้านทั้งหมดกลับป้อมก่อนศึกใหญ่
+  recallAllVillageGuards(S);
+
+  if (helpMen > 0) {
+    S.home.men += helpMen;
+    syncUnitsToMen(S);
+    S.home.arms += helpMen;
+    S.stats.helped = true;
+  }
+
+  S.stats.closeSide = gaveTo ?? (picked.id === 'stand-alone' ? 'stand-alone' : mode);
+  S.crisis = null;
+
+  const peopleAfter = S.home.civ + S.home.men;
+  const baseFoe = FORT.close.foe + peopleAfter * FORT.close.rich;
+  const foeTotal = Math.max(1, R(baseFoe * scale * enemyScale(S)));
+
+  const units =
+    attacker === 'rebel'
+      ? ['militia', 'fork', 'militia', 'hunter']
+      : ['conscript', 'fork', 'militia', 'hunter'];
+  const foeUnits = warEngine.muster(units, foeTotal, S.seed * 5);
+
+  const spec = {
+    where: 'close',
+    field: 'rampart',
+    season: 'winter',
+    tier: S.tier,
+    know: Boolean(S.home.built.tower),
+    men: splitLanes(homeMen(S)),
+    ord: ['hold', 'hold', 'hold'],
+    foe: foeUnits,
+    foeTotal: foeUnits.reduce((a, u) => a + u[1], 0),
+    targetVillageId: null,
+    attacker,
+    closeMode: mode,
+    closeGaveTo: gaveTo,
+    seed: S.seed * 13 + (S.done + 1) * 7 + 51,
+    maxRounds: 6,
+  };
+
+  return {
+    evaluation: {
+      optionId: picked.id,
+      mode,
+      attacker,
+      gaveTo,
+      scale,
+      helpMen,
+      helpedBy,
+      foeTotal,
+    },
+    spec,
+  };
 }
 
 export function startBattleEngine(S, spec, warEngine = globalThis.War?.Engine, opts = {}) {
@@ -434,6 +633,12 @@ export function startBattleEngine(S, spec, warEngine = globalThis.War?.Engine, o
     ph: engine.over ? 3 : 0,
     men: [...spec.men],
     ord: [...spec.ord],
+    laneBranch: Array.isArray(spec.laneBranch) ? [...spec.laneBranch] : ['spear', 'spear', 'spear'],
+    laneRanged: Array.isArray(spec.laneRanged)
+      ? [...spec.laneRanged]
+      : spec.men.map(n => Math.floor(Math.max(0, R(n)) / 3)),
+    trickUsed: false,
+    p2Trick: null,
     targetVillageId: spec.targetVillageId ?? null,
     attacker: spec.attacker ?? 'bandit',
     foeTotal: spec.foeTotal ?? spec.foe.reduce((a, u) => a + u[1], 0),
@@ -456,7 +661,7 @@ export function settleBattle(S, battleSpec, res) {
   const menBefore = Math.max(1, S.home.men);
   const dead = (res.us || []).reduce((a, x) => a + x.dead, 0);
   const kill = (res.foe || []).reduce((a, x) => a + x.dead, 0);
-  S.home.men = Math.max(0, S.home.men - dead);
+  deductUnitsProportional(S, dead);
   S.home.arms = Math.min(S.home.arms, S.home.men);
   S.stats.dead += dead;
   S.stats[res.win ? 'wonN' : 'lostN']++;
