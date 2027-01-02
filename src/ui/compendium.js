@@ -14,6 +14,7 @@ const STATUS_LABELS = Object.freeze({
 });
 
 function renderWarlordDetailHtml(w, record) {
+  if (!w) return '';
   const status = record?.status || 'unknown';
   const undiscovered = status === 'unknown';
   const chap = E.CHAPTER_META[w.act];
@@ -25,24 +26,26 @@ function renderWarlordDetailHtml(w, record) {
       : STATUS_LABELS[status] || status;
 
   return `
-    <div class="comp-detail" id="comp-warlord-detail">
-      <div class="comp-detail-top">
-        <div class="comp-detail-portrait${undiscovered ? ' is-locked' : ''}">${portraitSvg}</div>
-        <div class="comp-detail-meta">
-          <div class="badge-row">
-            <span class="badge ${undiscovered ? '' : 'gold'}">บทที่ ${w.act}</span>
-            <span class="badge ${undiscovered ? 'warn' : 'us'}">${STATUS_LABELS[status]}</span>
+    <div class="comp-detail-backdrop" id="comp-detail-backdrop" role="dialog" aria-modal="true" aria-label="แฟ้มขุนศึก ${w.th}">
+      <div class="comp-detail" id="comp-warlord-detail">
+        <div class="comp-detail-top">
+          <div class="comp-detail-portrait${undiscovered ? ' is-locked' : ''}">${portraitSvg}</div>
+          <div class="comp-detail-meta">
+            <div class="badge-row">
+              <span class="badge ${undiscovered ? '' : 'gold'}">บทที่ ${w.act}</span>
+              <span class="badge ${undiscovered ? 'warn' : 'us'}">${STATUS_LABELS[status]}</span>
+            </div>
+            <h3>${w.th} <small>${w.zh}</small></h3>
+            <p class="comp-detail-fac">${w.faction} · ${w.epithet}</p>
+            <p class="comp-detail-status">${statusText}</p>
           </div>
-          <h3>${w.th} <small>${w.zh}</small></h3>
-          <p class="comp-detail-fac">${w.faction} · ${w.epithet}</p>
-          <p class="comp-detail-status">${statusText}</p>
         </div>
+        <div class="comp-detail-body">
+          <b>${undiscovered ? 'ข่าวกรองจากทางหลวง' : 'บันทึกประวัติ'}</b>
+          <p>${undiscovered ? w.rumor : w.bio}</p>
+        </div>
+        <button type="button" class="g-btn gold comp-detail-close" data-comp-warlord="">ปิดแฟ้มขุนศึกนี้</button>
       </div>
-      <div class="comp-detail-body">
-        <b>${undiscovered ? 'ข่าวกรองจากทางหลวง' : 'บันทึกประวัติ'}</b>
-        <p>${undiscovered ? w.rumor : w.bio}</p>
-      </div>
-      <button type="button" class="g-btn paper comp-detail-close" data-comp-warlord="">ปิดแฟ้มขุนศึกนี้</button>
     </div>
   `;
 }
@@ -53,7 +56,6 @@ function renderWarlordsTab(app, profile) {
     ? E.WARLORD_CATALOG.filter(w => w.act === filterAct)
     : E.WARLORD_CATALOG;
   const selectedId = app.compendiumWarlord || '';
-  const selected = selectedId ? E.WARLORD_CATALOG.find(w => w.id === selectedId) : null;
 
   const filterHtml = `
     <div class="comp-filters" role="group" aria-label="กรองตามบท">
@@ -71,8 +73,6 @@ function renderWarlordsTab(app, profile) {
         .join('')}
     </div>
   `;
-
-  const detailHtml = selected ? renderWarlordDetailHtml(selected, profile.warlords[selected.id]) : '';
 
   const cardsHtml = list
     .map(w => {
@@ -97,7 +97,6 @@ function renderWarlordsTab(app, profile) {
 
   return `
     ${filterHtml}
-    ${detailHtml}
     <p class="hint-line" style="margin:6px 0 8px">แตะการ์ดขุนศึกแต่ละนายเพื่ออ่านข่าวกรองและประวัติ — ขุนศึกที่ยังไม่พบตัวจะปรากฏเป็นเงามืดจนกว่าเหตุการณ์หรือศึกนั้นจะมาถึง</p>
     <div class="warlord-grid">${cardsHtml}</div>
   `;
@@ -185,6 +184,13 @@ export function attachCompendium(app) {
     const tierNames = ['', 'หมู่บ้าน', 'ป้อม', 'เขตอำเภอ', 'เจ้าเมือง', 'แคว้น', 'แผ่นดิน'];
     const bestTierLabel = tierNames[Math.min(tierNames.length - 1, sum.stats.bestTier || 1)] || 'หมู่บ้าน';
 
+    const selectedWarlord = app.compendiumWarlord
+      ? E.WARLORD_CATALOG.find(w => w.id === app.compendiumWarlord)
+      : null;
+    const detailHtml = selectedWarlord
+      ? renderWarlordDetailHtml(selectedWarlord, profile.warlords[selectedWarlord.id])
+      : '';
+
     return `
       <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="หอจารึกแผ่นดิน" id="modal-compendium">
         <div class="overlay-inner overlay-flex comp-modal">
@@ -216,6 +222,7 @@ export function attachCompendium(app) {
           <div class="overlay-foot">
             <button type="button" class="g-btn gold full-btn" id="btn-compendium-close">ปิดหอจารึก</button>
           </div>
+          <div id="comp-detail-host">${detailHtml}</div>
         </div>
       </div>
     `;
@@ -233,6 +240,24 @@ export function attachCompendium(app) {
       return true;
     }
     return false;
+  }
+
+  function refreshDetailHost() {
+    const detailHost = app.root.querySelector('#comp-detail-host');
+    if (!detailHost) return refreshHost(true);
+    const profile = app.getProfile ? app.getProfile() : E.createDefaultProfile();
+    const selectedWarlord = app.compendiumWarlord
+      ? E.WARLORD_CATALOG.find(w => w.id === app.compendiumWarlord)
+      : null;
+    detailHost.innerHTML = selectedWarlord
+      ? renderWarlordDetailHtml(selectedWarlord, profile.warlords[selectedWarlord.id])
+      : '';
+    app.root.querySelectorAll('.warlord-card').forEach(card => {
+      const active = Boolean(app.compendiumWarlord) && card.dataset.compWarlord === app.compendiumWarlord;
+      card.classList.toggle('selected', active);
+      card.setAttribute('aria-pressed', String(active));
+    });
+    return true;
   }
 
   app.hooks.renderCompendium = renderCompendium;
@@ -263,6 +288,12 @@ export function attachCompendium(app) {
     }
 
     if (a.compendiumOpen) {
+      if (!btn && e.target?.id === 'comp-detail-backdrop') {
+        a.playSfx?.('click');
+        a.compendiumWarlord = '';
+        refreshDetailHost();
+        return true;
+      }
       if (btn?.id === 'btn-compendium-close' || btn?.id === 'btn-compendium-close-x') {
         a.playSfx?.('click');
         a.closeCompendium();
@@ -285,12 +316,8 @@ export function attachCompendium(app) {
       if (btn?.dataset.compWarlord !== undefined) {
         a.playSfx?.('click');
         const nextId = btn.dataset.compWarlord;
-        a.compendiumWarlord = a.compendiumWarlord === nextId ? '' : nextId;
-        refreshHost(false);
-        if (a.compendiumWarlord) {
-          const sc = a.root.querySelector('#comp-scroll');
-          if (sc) sc.scrollTop = 0;
-        }
+        a.compendiumWarlord = !nextId || a.compendiumWarlord === nextId ? '' : nextId;
+        refreshDetailHost();
         return true;
       }
       return true;
