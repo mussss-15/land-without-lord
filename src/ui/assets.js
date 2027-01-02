@@ -70,6 +70,15 @@ export function picture(ref, gender = 'm') {
   return '';
 }
 
+// จัดกรอบภาพในโมดัล: ภาพ big:* (390x480) ยึดขอบล่าง (xMidYMax slice) เพื่อไม่ให้โดนตัดเหลือแต่ท้องฟ้า
+export function modalPictureSvg(ref, gender = 'm') {
+  if (!ref) return '';
+  const svg = picture(ref, gender);
+  if (!svg) return '';
+  const isTallBig = String(ref).startsWith('big:');
+  return sliceSvg(svg, isTallBig ? 'xMidYMax slice' : 'xMidYMid slice');
+}
+
 export function playerPortrait(S, expr = 'neutral', opts = {}) {
   const faceSpec = globalThis.Faces.player({
     face: S.player.face || 'hans-m',

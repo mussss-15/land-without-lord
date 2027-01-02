@@ -2316,7 +2316,13 @@ button:focus-visible, input:focus-visible {
 .overlay-inner.overlay-flex .overlay-pic svg {
   display: block;
   width: 100%;
-  height: clamp(128px, 22dvh, 200px);
+  height: clamp(160px, 25dvh, 230px);
+}
+
+.overlay-inner.overlay-flex .overlay-pic.overlay-pic-hero svg {
+  height: auto;
+  aspect-ratio: 3 / 2;
+  max-height: min(38dvh, 260px);
 }
 
 .overlay-body {
@@ -2372,12 +2378,30 @@ button:focus-visible, input:focus-visible {
     box-shadow: none;
   }
 
+  .overlay-inner.overlay-flex.overlay-compact {
+    height: auto;
+    max-height: 100dvh;
+    margin: auto 0;
+    border-top: 3px solid var(--ink);
+    border-bottom: 3px solid var(--ink);
+  }
+
+  .overlay-inner.overlay-flex.overlay-compact .overlay-body {
+    flex: 0 1 auto;
+  }
+
   .overlay-inner.overlay-flex .overlay-pic svg {
-    height: clamp(104px, 17dvh, 144px);
+    height: clamp(144px, 22dvh, 196px);
+  }
+
+  .overlay-inner.overlay-flex .overlay-pic.overlay-pic-hero svg {
+    height: auto;
+    aspect-ratio: 3 / 2;
+    max-height: min(40dvh, 260px);
   }
 
   .overlay-body {
-    padding: 10px 12px 14px;
+    padding: 10px 12px 12px;
   }
 }
 

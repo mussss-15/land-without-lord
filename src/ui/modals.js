@@ -3,7 +3,7 @@
 
 import * as E from '../engine/index.js';
 import { formatEntry, getSeasonNews } from '../content/loader.js';
-import { icon, npcPortrait, picture, playerPortrait, rankTitle, sliceSvg } from './assets.js';
+import { icon, modalPictureSvg, npcPortrait, playerPortrait, rankTitle } from './assets.js';
 import { renderChronicleHtml } from './panels.js';
 
 const N = x => Math.round(x).toLocaleString('en');
@@ -14,13 +14,13 @@ function renderEventModal(app) {
   if (!ev) return '';
   const hasFirst = Boolean(ev.picture_first) && app.draft.eventStep === 0;
   const picRef = hasFirst ? ev.picture_first : ev.picture;
-  const picSvg = picRef ? sliceSvg(picture(picRef, S.player.gender)) : '';
+  const picSvg = picRef ? modalPictureSvg(picRef, S.player.gender) : '';
   const changesHtml = (ev.changes || []).map(line => `<li>${line}</li>`).join('');
 
   return `
     <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="${ev.title}" id="modal-event">
-      <div class="overlay-inner overlay-flex">
-        ${picSvg ? `<div class="overlay-pic">${picSvg}</div>` : ''}
+      <div class="overlay-inner overlay-flex overlay-compact">
+        ${picSvg ? `<div class="overlay-pic overlay-pic-hero">${picSvg}</div>` : ''}
         <div class="overlay-body">
           <p class="badge gold">เหตุการณ์แผ่นดิน · ฤดู${E.SEASONS[S.q]} ค.ศ. ${ev.y}</p>
           <h2>${ev.title}</h2>
@@ -46,14 +46,14 @@ function renderEventModal(app) {
 function renderIncidentModal(app, inc) {
   const S = app.S;
   if (!inc) return '';
-  const picSvg = inc.picture ? sliceSvg(picture(inc.picture, S.player.gender)) : '';
+  const picSvg = inc.picture ? modalPictureSvg(inc.picture, S.player.gender) : '';
   const speaker = inc.speakerRole ? npcPortrait(inc.speakerRole, inc.speakerSeed || 1, 'neutral') : null;
   const bulletIcon = kind => (kind === 'good' ? 'approve' : kind === 'bad' ? 'alert' : 'star');
 
   return `
     <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="${inc.title}" id="modal-incident" data-incident-id="${inc.id}" data-instance-id="${inc.instanceId}">
-      <div class="overlay-inner overlay-flex">
-        ${picSvg ? `<div class="overlay-pic">${picSvg}</div>` : ''}
+      <div class="overlay-inner overlay-flex overlay-compact">
+        ${picSvg ? `<div class="overlay-pic overlay-pic-hero">${picSvg}</div>` : ''}
         <div class="overlay-body">
           <div class="choice-speaker">
             ${speaker ? `<div class="choice-speaker-face">${speaker.svg}</div>` : ''}
@@ -89,7 +89,7 @@ function renderChoiceModal(app, inst) {
   const S = app.S;
   const v = E.getChoiceView(S, inst);
   if (!v) return '';
-  const picSvg = v.picture ? sliceSvg(picture(v.picture, S.player.gender)) : '';
+  const picSvg = v.picture ? modalPictureSvg(v.picture, S.player.gender) : '';
   const speaker = v.speakerRole ? npcPortrait(v.speakerRole, v.speakerSeed, 'neutral') : null;
   const catLabel = v.mandatory ? 'เรื่องด่วนประจำฤดู' : 'เหตุการณ์ท้องถิ่น';
 
@@ -140,14 +140,14 @@ function renderChoiceModal(app, inst) {
 function renderChoiceOutcomeModal(app, outcome) {
   const S = app.S;
   if (!outcome) return '';
-  const picSvg = outcome.picture ? sliceSvg(picture(outcome.picture, S.player.gender)) : '';
+  const picSvg = outcome.picture ? modalPictureSvg(outcome.picture, S.player.gender) : '';
   const speaker = outcome.speakerRole ? npcPortrait(outcome.speakerRole, outcome.speakerSeed || 1, 'neutral') : null;
   const bulletIcon = kind => (kind === 'good' ? 'approve' : kind === 'bad' ? 'alert' : 'star');
 
   return `
     <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="ผลการตัดสินใจ" id="modal-choice-outcome" data-choice-id="${outcome.id}" data-instance-id="${outcome.instanceId}">
-      <div class="overlay-inner overlay-flex anim-outcome">
-        ${picSvg ? `<div class="overlay-pic">${picSvg}</div>` : ''}
+      <div class="overlay-inner overlay-flex overlay-compact anim-outcome">
+        ${picSvg ? `<div class="overlay-pic overlay-pic-hero">${picSvg}</div>` : ''}
         <div class="overlay-body">
           <div class="choice-speaker">
             ${speaker ? `<div class="choice-speaker-face">${speaker.svg}</div>` : ''}
@@ -191,7 +191,7 @@ function renderTwoEnvoysModal(app) {
   return `
     <div class="overlay-screen" role="dialog" aria-modal="true" aria-label="ทูตสองฝ่ายปลายปี 1353" id="modal-envoys">
       <div class="overlay-inner overlay-flex">
-        <div class="overlay-pic">${sliceSvg(picture('story:envoy', S.player.gender))}</div>
+        <div class="overlay-pic">${modalPictureSvg('story:envoy', S.player.gender)}</div>
         <div class="overlay-body">
           <p class="badge warn">ชั่วโมงตัดสินชะตา · ฤดูหนาว ค.ศ. 1353</p>
           <h2>ทูตหยวนและผู้แทนผ้าแดงมาถึงหน้าป้อมพร้อมกัน</h2>
@@ -426,12 +426,12 @@ function renderEndingModal(app) {
   const wonIndependent = !collapsed && !vassal && S.tier >= 2;
 
   const picSvg = collapsed
-    ? sliceSvg(picture('big:graves', S.player.gender))
+    ? modalPictureSvg('big:graves', S.player.gender)
     : wonIndependent
-      ? sliceSvg(picture('story:parade', S.player.gender))
+      ? modalPictureSvg('story:parade', S.player.gender)
       : vassal
-        ? sliceSvg(picture('story:surrender', S.player.gender))
-        : sliceSvg(picture('story:harvest', S.player.gender));
+        ? modalPictureSvg('story:surrender', S.player.gender)
+        : modalPictureSvg('story:harvest', S.player.gender);
 
   const heading = collapsed
     ? 'บ้านแตกสาแหรกขาด'
